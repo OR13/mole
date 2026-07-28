@@ -31,12 +31,6 @@ p256 = { version = "0.13.2", default-features = false, features = [
 default = ["std"]
 std = []
 
-# Enables `crypto::insecure_mock`, a DELIBERATELY INSECURE stand-in for the
-# unpublished [CRYPTO] document. It exists so the end-to-end message flow can be
-# exercised in tests. It provides NO unlinkability, NO issuer hiding, and NO
-# blindness. Never enable this outside tests. See README.md.
-insecure-mock = []
-
 # Enables `crypto::exp_ihat`, an implementation of IHAT over P-256 aligned
 # byte-for-byte with `ihat-rs`, the reference implementation published in the MoLE
 # org by a draft author, and cross-verified against it by `interop/`. It

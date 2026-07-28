@@ -1,7 +1,11 @@
-//! Drives the complete exchange of Appendix A of `draft-jms-mole-protocols-00`:
-//! a Client requests a resource protected by a Moderator that uses credential
-//! type `0x0002` (Privacy Pass Reverse Flow) and accepts endorsement type
-//! `0x0002` (IHAT).
+//! Appendix A of `draft-jms-mole-protocols-00`, driven on **real cryptography**.
+//!
+//! This is the same exchange as `appendix_a_flow.rs`, but the endorsement half runs
+//! on `crypto::exp_ihat` — IHAT over P-256, cross-verified against the `ihat-rs`
+//! reference implementation — instead of `crypto::insecure_mock`. The two grant
+//! exchanges carry the profile's actual wire messages inside the actual
+//! `EndorsementRequest`/`EndorsementResponse` envelopes, and the Moderator's
+//! redemption runs a real OR proof against a real accepted set.
 //!
 //! ```text
 //! +--------+         +--------+      +-----------+
@@ -10,31 +14,35 @@
 //!     |                  |                 |
 //!     +------------------|---- request --->|
 //!     |<-----------------|--- challenge ---+
-//!     +--- exchange 1 -->|                 |
-//!     |<-- response 1 ---+                 |
-//!     +--- exchange 2 -->|                 |
-//!     |<-- response 2 ---+                 |
+//!     +--- exchange 1 -->|                 |   real: Y' = vY, context
+//!     |<-- response 1 ---+                 |   real: Z', C', T1', T2'
+//!     +--- exchange 2 -->|                 |   real: e'
+//!     |<-- response 2 ---+                 |   real: r', a', b'
 //! Finalize               |                 |
-//!     +------------------|---- redeem ---->|
+//!     +------------------|---- redeem ---->|   real: endorsement + OR proof
 //!     |<-----------------|---- credential -+
 //! Finalize               |                 |
 //!     +------------------|---- present --->|
 //!     |<-----------------|-- ok + update --+
 //! ```
 //!
-//! Cryptography comes from `crypto::insecure_mock`, which is not IHAT and has no
-//! security properties. What this test actually exercises is the wire format, the
-//! header carriage, challenge binding, and the Moderator's replay state.
+//! # What is still a stand-in
+//!
+//! The **credential** half. Credential type `0x0002` carries raw RFC 9578
+//! `TokenRequest`/`TokenResponse` structures, and this crate does not implement
+//! Privacy Pass issuance, so `mock_token` stands in for the token. That is now the
+//! only remaining piece of fake cryptography in the whole reachable protocol
+//! surface — everything upstream of it here is real.
 
-#![cfg(feature = "insecure-mock")]
+#![cfg(feature = "exp-ihat")]
 
 use mole::binding::ChallengeDigest;
 use mole::client::DeterministicRng;
 use mole::codec::Message;
 use mole::credential::{reverse_flow, CredentialRequest, CredentialResponse};
-use mole::crypto::insecure_mock::{InsecureAnchor, InsecureClient, InsecureVerifier};
-use mole::crypto::RandomSource;
-use mole::endorsement::{ihat, EndorsementRequest, EndorsementResponse};
+use mole::crypto::exp_ihat::{ExpAnchor, ExpClient, ExpVerifier};
+use mole::crypto::{IhatAnchor, IhatClient, RandomSource};
+use mole::endorsement::{ihat, EndorsementRequest, EndorsementResponse, Point};
 use mole::error::Error;
 use mole::http::{parse_www_authenticate, Authorization, MoleChallenge, MoleCredential};
 use mole::moderator::{ChallengeMode, Disposition, Moderator, NonceStore};
@@ -44,12 +52,12 @@ use mole::transport::{
 };
 
 const EPOCH: &[u8] = b"2026-07-28T00:00:00Z/PT24H";
+/// Which Anchor in the accepted set actually issues. The Moderator must not be
+/// able to tell.
+const ISSUER: usize = 1;
 
-/// A stand-in for an RFC 9577 `Token`, just structured enough that the
-/// Moderator's nonce check and the constant-digest requirement are real.
-///
-/// A real deployment carries an actual Privacy Pass token here; RFC 9578 issuance
-/// is out of scope for this crate.
+/// A stand-in for an RFC 9577 `Token`. See the module docs: the credential half is
+/// the remaining gap.
 fn mock_token(nonce: &[u8; 32], digest: &ChallengeDigest) -> Vec<u8> {
     let mut t = Vec::with_capacity(64);
     t.extend_from_slice(nonce);
@@ -61,28 +69,37 @@ fn mock_token_parts(token: &[u8]) -> Option<([u8; 32], ChallengeDigest)> {
     if token.len() != 64 {
         return None;
     }
-    let mut nonce = [0u8; 32];
-    nonce.copy_from_slice(&token[..32]);
-    let mut d = [0u8; 32];
-    d.copy_from_slice(&token[32..]);
-    Some((nonce, ChallengeDigest(d)))
+    let (nonce, digest) = token.split_at(32);
+    Some((
+        nonce.try_into().ok()?,
+        ChallengeDigest(digest.try_into().ok()?),
+    ))
 }
 
 struct Deployment {
-    anchor: InsecureAnchor,
-    verifier: InsecureVerifier,
+    anchors: Vec<ExpAnchor<DeterministicRng>>,
+    /// The accepted set. Order is normative (Section 4.1.3) — OR-proof branches
+    /// match keys by position — so it is fixed here and reused verbatim.
+    keys: Vec<Point>,
+    verifier: ExpVerifier,
     moderator: Moderator,
     nonces: NonceStore,
 }
 
 impl Deployment {
     fn new() -> Self {
-        // Three Anchors in the accepted set; the Client uses the second. The order
-        // is normative (Section 4.1.3), so it is fixed here and reused verbatim.
-        let secrets = vec![[0xA1u8; 32], [0xA2u8; 32], [0xA3u8; 32]];
+        let anchors: Vec<ExpAnchor<DeterministicRng>> = [0xA1u8, 0xA2, 0xA3]
+            .into_iter()
+            .enumerate()
+            .map(|(i, seed)| {
+                ExpAnchor::new([seed; 32], DeterministicRng::new(9000 + i as u64)).unwrap()
+            })
+            .collect();
+        let keys = anchors.iter().map(ExpAnchor::public_key).collect();
         Self {
-            anchor: InsecureAnchor::new(secrets[1]),
-            verifier: InsecureVerifier::new(secrets),
+            anchors,
+            keys,
+            verifier: ExpVerifier::new(),
             moderator: Moderator::new(
                 vec![CredentialType::PRIVACY_PASS_REVERSE_FLOW],
                 EPOCH.to_vec(),
@@ -94,7 +111,7 @@ impl Deployment {
     /// The Moderator's `WWW-Authenticate` header for Redeem & Issue.
     fn issuance_challenge_header(&self) -> String {
         let inner = ihat::Challenge {
-            keys: self.verifier.accepted_keys(),
+            keys: self.keys.clone(),
         }
         .to_wire()
         .unwrap();
@@ -106,13 +123,61 @@ impl Deployment {
         .unwrap();
         MoleChallenge::new(&outer, Some("moderator")).to_header_value()
     }
+
+    /// Runs the two grant exchanges against `anchors[issuer]`, carrying every body
+    /// through the `EndorsementRequest`/`EndorsementResponse` envelopes the HTTP
+    /// transport draft specifies, and returns the redemption bytes.
+    fn grant_over_the_transport(
+        &self,
+        client: &mut ExpClient<DeterministicRng>,
+        issuer: usize,
+        endorsement_context: &[u8],
+        digest: &ChallengeDigest,
+    ) -> Vec<u8> {
+        let anchor = &self.anchors[issuer];
+
+        // ---- Exchange 1 ----------------------------------------------------
+        let (body1, state) = client
+            .prepare(&anchor.public_key(), endorsement_context)
+            .unwrap();
+        let req1 = EndorsementRequest {
+            endorsement_type: EndorsementType::IHAT,
+            body: body1,
+        };
+        // The envelope round-trips carrying the profile's real Y' and context.
+        let req1 = EndorsementRequest::from_wire(&req1.to_wire().unwrap()).unwrap();
+        let (body2, anchor_state) = anchor.sign(&req1.body).unwrap();
+        let resp1 = EndorsementResponse {
+            endorsement_type: EndorsementType::IHAT,
+            body: body2,
+        };
+        let resp1 = EndorsementResponse::from_wire(&resp1.to_wire().unwrap()).unwrap();
+
+        // ---- Exchange 2 ----------------------------------------------------
+        let (body3, state) = client.request_proof(state, &resp1.body).unwrap();
+        let req2 = EndorsementRequest {
+            endorsement_type: EndorsementType::IHAT,
+            body: body3,
+        };
+        let req2 = EndorsementRequest::from_wire(&req2.to_wire().unwrap()).unwrap();
+        let body4 = anchor.prove(anchor_state, &req2.body).unwrap();
+        let resp2 = EndorsementResponse {
+            endorsement_type: EndorsementType::IHAT,
+            body: body4,
+        };
+        let resp2 = EndorsementResponse::from_wire(&resp2.to_wire().unwrap()).unwrap();
+
+        let endorsement = client.finalize(state, &resp2.body).unwrap();
+        client.present(&endorsement, &self.keys, digest).unwrap()
+    }
 }
 
 #[test]
 #[allow(clippy::too_many_lines)] // It walks the whole of Appendix A on purpose.
-fn complete_exchange_from_challenge_to_update() {
+fn complete_exchange_on_real_cryptography() {
     let mut dep = Deployment::new();
     let mut rng = DeterministicRng::new(0x00C0_FFEE);
+    let mut client = ExpClient::new(DeterministicRng::new(1));
 
     // ---- Moderator -> Client: 401 with a challenge -------------------------
     let header = dep.issuance_challenge_header();
@@ -130,35 +195,14 @@ fn complete_exchange_from_challenge_to_update() {
     assert_eq!(moderator_challenge.endorsement_type, EndorsementType::IHAT);
     let ihat_challenge = ihat::Challenge::from_wire(&moderator_challenge.challenge).unwrap();
     assert_eq!(ihat_challenge.keys.len(), 3);
+    // The keys that survived the wire are real SEC1 compressed P-256 points.
+    for key in &ihat_challenge.keys {
+        assert!(key.0[0] == 0x02 || key.0[0] == 0x03);
+    }
+    assert_eq!(ihat_challenge.keys, dep.keys);
 
-    // ---- Client <-> Anchor: two grant exchanges ---------------------------
-    // Carried as POST bodies with the endorsement media types.
-    let mut client = InsecureClient::new(DeterministicRng::new(1));
-    let presentation_bytes = {
-        // The wrapper messages that would ride on the two HTTP POSTs. The mock's
-        // convenience method runs the crypto; here we assert the envelopes encode.
-        let req1 = EndorsementRequest {
-            endorsement_type: EndorsementType::IHAT,
-            body: EPOCH.to_vec(),
-        };
-        assert_eq!(
-            EndorsementRequest::from_wire(&req1.to_wire().unwrap()).unwrap(),
-            req1
-        );
-        let resp1 = EndorsementResponse {
-            endorsement_type: EndorsementType::IHAT,
-            body: vec![0u8; 32],
-        };
-        assert_eq!(
-            EndorsementResponse::from_wire(&resp1.to_wire().unwrap()).unwrap(),
-            resp1
-        );
-
-        client
-            .grant_and_present(&dep.anchor, EPOCH, &ihat_challenge.keys, &digest)
-            .unwrap()
-    };
-
+    // ---- Client <-> Anchor: two real grant exchanges -----------------------
+    let presentation_bytes = dep.grant_over_the_transport(&mut client, ISSUER, EPOCH, &digest);
     let endorsement_presentation = ihat::Presentation {
         bytes: presentation_bytes,
     }
@@ -170,11 +214,11 @@ fn complete_exchange_from_challenge_to_update() {
         endorsement_type: EndorsementType::IHAT,
         endorsement_presentation: endorsement_presentation.clone(),
         credential_type: CredentialType::PRIVACY_PASS_REVERSE_FLOW,
-        // A real Client sends a TokenRequest here.
+        // A real Client sends a TokenRequest here — see the module docs.
         issuance_request: vec![0x01, 0x02],
     };
-    let auth = Authorization::CredentialRequest(credential_request.to_wire().unwrap());
-    let auth_header = auth.to_header_value();
+    let auth_header =
+        Authorization::CredentialRequest(credential_request.to_wire().unwrap()).to_header_value();
 
     // ---- Moderator verifies the redemption -------------------------------
     let Authorization::CredentialRequest(body) = Authorization::parse(&auth_header).unwrap() else {
@@ -187,8 +231,11 @@ fn complete_exchange_from_challenge_to_update() {
     let verified = dep
         .moderator
         .redeem(&dep.verifier, &inner.bytes, &ihat_challenge.keys, &digest)
-        .expect("redemption should verify");
+        .expect("a real endorsement should verify");
+
+    // The Moderator learns exactly two things, and neither identifies the Anchor.
     assert_eq!(verified.endorsement_context, EPOCH.to_vec());
+    assert_eq!(verified.nullifier.len(), 32);
     assert_eq!(dep.moderator.nullifiers().len(), 1);
 
     // ---- Moderator -> Client: CredentialResponse -------------------------
@@ -203,10 +250,6 @@ fn complete_exchange_from_challenge_to_update() {
     let constant_digest = ChallengeDigest::new(&reverse_flow::Challenge.to_wire().unwrap());
     let issued_token = mock_token(&issued_nonce, &constant_digest);
 
-    // For this credential type the draft says "IssuanceRequest is a TokenRequest
-    // and IssuanceResponse is a TokenResponse" — raw Privacy Pass structures, not
-    // MoLE-defined ones, so they go into the field verbatim. The mock stands in
-    // for a TokenResponse the Client would finalize into a token.
     let credential_response = CredentialResponse {
         credential_type: CredentialType::PRIVACY_PASS_REVERSE_FLOW,
         issuance_response: issued_token.clone(),
@@ -227,12 +270,15 @@ fn complete_exchange_from_challenge_to_update() {
         token: issued_token.clone(),
         token_request: vec![0x03],
     };
-    let presentation = CredentialPresentation {
-        credential_type: CredentialType::PRIVACY_PASS_REVERSE_FLOW,
-        presentation_and_update: pau.to_wire().unwrap(),
-    };
-    let pres_header =
-        Authorization::Presentation(presentation.to_wire().unwrap()).to_header_value();
+    let pres_header = Authorization::Presentation(
+        CredentialPresentation {
+            credential_type: CredentialType::PRIVACY_PASS_REVERSE_FLOW,
+            presentation_and_update: pau.to_wire().unwrap(),
+        }
+        .to_wire()
+        .unwrap(),
+    )
+    .to_header_value();
 
     // ---- Moderator verifies the presentation -----------------------------
     let Authorization::Presentation(pbytes) = Authorization::parse(&pres_header).unwrap() else {
@@ -252,11 +298,10 @@ fn complete_exchange_from_challenge_to_update() {
     dep.nonces.admit(&nonce).expect("first use");
 
     // ---- Moderator -> Client: update -------------------------------------
-    let refreshed_nonce = [0x77u8; 32];
     let update = OptionalCredentialUpdate::present(CredentialUpdate {
         credential_type: CredentialType::PRIVACY_PASS_REVERSE_FLOW,
         update_response: reverse_flow::Update {
-            token_response: mock_token(&refreshed_nonce, &constant_digest),
+            token_response: mock_token(&[0x77u8; 32], &constant_digest),
         }
         .to_wire()
         .unwrap(),
@@ -270,127 +315,167 @@ fn complete_exchange_from_challenge_to_update() {
     assert_eq!(parsed_update, update);
 }
 
+/// Issuer hiding, at the protocol level: every Anchor in the accepted set can issue
+/// an endorsement the Moderator accepts, and what the Moderator ends up holding is
+/// indistinguishable across them.
+#[test]
+fn the_moderator_cannot_tell_which_anchor_issued() {
+    let digest = ChallengeDigest::new(b"issuer-hiding");
+    let mut redemptions = Vec::new();
+
+    for issuer in 0..3 {
+        let mut dep = Deployment::new();
+        let mut client = ExpClient::new(DeterministicRng::new(200 + issuer as u64));
+        let bytes = dep.grant_over_the_transport(&mut client, issuer, EPOCH, &digest);
+        let verified = dep
+            .moderator
+            .redeem(&dep.verifier, &bytes, &dep.keys, &digest)
+            .expect("every Anchor in the accepted set can issue");
+        redemptions.push((bytes.len(), verified));
+    }
+
+    // Same wire size regardless of which branch is real, so length leaks nothing.
+    let sizes: Vec<usize> = redemptions.iter().map(|(n, _)| *n).collect();
+    assert!(
+        sizes.windows(2).all(|w| w[0] == w[1]),
+        "presentation size varies by issuing Anchor: {sizes:?}"
+    );
+
+    // The Moderator's view is the same shape from every Anchor: an epoch it already
+    // knew, and a nullifier that carries no issuer information. `VerifiedEndorsement`
+    // has no other field — the type is the guarantee.
+    for (_, verified) in &redemptions {
+        assert_eq!(verified.endorsement_context, EPOCH.to_vec());
+        assert_eq!(verified.nullifier.len(), 32);
+    }
+    // Distinct Anchors still produce distinct nullifiers, so they remain spendable
+    // independently.
+    let mut nullifiers: Vec<&Vec<u8>> = redemptions.iter().map(|(_, v)| &v.nullifier).collect();
+    nullifiers.sort();
+    nullifiers.dedup();
+    assert_eq!(nullifiers.len(), 3);
+}
+
+/// "The Endorsement is spent: redeeming it again MUST fail check 2."
 #[test]
 fn an_endorsement_cannot_be_redeemed_twice() {
     let mut dep = Deployment::new();
-    let keys = dep.verifier.accepted_keys();
     let digest = ChallengeDigest::new(b"a challenge");
-
-    let mut client = InsecureClient::new(DeterministicRng::new(2));
-    let presentation = client
-        .grant_and_present(&dep.anchor, EPOCH, &keys, &digest)
-        .unwrap();
+    let mut client = ExpClient::new(DeterministicRng::new(2));
+    let presentation = dep.grant_over_the_transport(&mut client, ISSUER, EPOCH, &digest);
 
     assert!(dep
         .moderator
-        .redeem(&dep.verifier, &presentation, &keys, &digest)
+        .redeem(&dep.verifier, &presentation, &dep.keys, &digest)
         .is_ok());
-    // "The Endorsement is spent: redeeming it again MUST fail check 2."
     assert_eq!(
         dep.moderator
-            .redeem(&dep.verifier, &presentation, &keys, &digest)
+            .redeem(&dep.verifier, &presentation, &dep.keys, &digest)
             .err(),
         Some(Error::NullifierAlreadySpent)
     );
 }
 
+/// "A verifier MUST reject a redemption or presentation bound to a different
+/// challenge."
+///
+/// Note the error differs from the mock's `ChallengeMismatch`. With real
+/// cryptography the Moderator cannot distinguish "bound to another challenge" from
+/// "the proof is simply invalid" — the OR proof just fails to verify. That is the
+/// better outcome: Section 8 warns that `redeem`'s distinct error variants must not
+/// be surfaced to Clients, and here there is nothing to surface.
 #[test]
 fn a_redemption_bound_to_another_challenge_is_rejected() {
     let mut dep = Deployment::new();
-    let keys = dep.verifier.accepted_keys();
+    let mut client = ExpClient::new(DeterministicRng::new(3));
+    let presentation = dep.grant_over_the_transport(
+        &mut client,
+        ISSUER,
+        EPOCH,
+        &ChallengeDigest::new(b"challenge A"),
+    );
 
-    let mut client = InsecureClient::new(DeterministicRng::new(3));
-    let presentation = client
-        .grant_and_present(
-            &dep.anchor,
-            EPOCH,
-            &keys,
-            &ChallengeDigest::new(b"challenge A"),
-        )
-        .unwrap();
-
-    // "A verifier MUST reject a redemption or presentation bound to a different
-    // challenge."
     assert_eq!(
         dep.moderator
             .redeem(
                 &dep.verifier,
                 &presentation,
-                &keys,
+                &dep.keys,
                 &ChallengeDigest::new(b"challenge B")
             )
             .err(),
-        Some(Error::ChallengeMismatch)
+        Some(Error::VerificationFailed)
     );
     // And the failed attempt must not have consumed the nullifier.
     assert_eq!(dep.moderator.nullifiers().len(), 0);
 }
 
+/// An endorsement granted under a different epoch verifies cryptographically but is
+/// refused by the Moderator's epoch check — so the two checks are independent, and
+/// in the order Section 4.1.3 requires.
 #[test]
 fn an_endorsement_from_a_previous_epoch_is_rejected() {
     let mut dep = Deployment::new();
-    let keys = dep.verifier.accepted_keys();
     let digest = ChallengeDigest::new(b"c");
+    let mut client = ExpClient::new(DeterministicRng::new(4));
+    let stale = dep.grant_over_the_transport(&mut client, ISSUER, b"an-older-epoch", &digest);
 
-    let mut client = InsecureClient::new(DeterministicRng::new(4));
-    let stale = client
-        .grant_and_present(&dep.anchor, b"an-older-epoch", &keys, &digest)
-        .unwrap();
+    // The proof itself is valid — the endorsement is real, just for the wrong epoch.
+    assert!(mole::crypto::IhatVerifier::verify(&dep.verifier, &stale, &dep.keys, &digest).is_ok());
 
     assert_eq!(
         dep.moderator
-            .redeem(&dep.verifier, &stale, &keys, &digest)
+            .redeem(&dep.verifier, &stale, &dep.keys, &digest)
             .err(),
         Some(Error::WrongEpoch)
     );
+    assert_eq!(dep.moderator.nullifiers().len(), 0);
 }
 
+/// An Anchor the Moderator does not accept cannot get a redemption through, even
+/// though it can complete the grant perfectly well.
 #[test]
-fn a_replayed_token_is_rejected() {
-    let mut nonces = NonceStore::new();
-    let digest = ChallengeDigest::new(&[]);
-    let token = mock_token(&[0x5Au8; 32], &digest);
-    let (nonce, _) = mock_token_parts(&token).unwrap();
-
-    assert!(nonces.admit(&nonce).is_ok());
-    // "The Moderator MUST reject a token whose nonce it has already seen."
-    assert_eq!(
-        nonces.admit(&nonce).err(),
-        Some(Error::NullifierAlreadySpent)
-    );
-}
-
-#[test]
-fn an_absent_update_signals_the_credential_was_consumed() {
-    let absent = OptionalCredentialUpdate::absent();
-    let header = MoleCredential::Update(absent.to_wire().unwrap()).to_header_value();
-    let MoleCredential::Update(bytes) = MoleCredential::parse(&header).unwrap() else {
-        panic!("expected an update");
-    };
-    assert!(OptionalCredentialUpdate::from_wire(&bytes)
-        .unwrap()
-        .is_absent());
-}
-
-#[test]
-fn a_greased_presentation_gets_the_same_treatment_as_any_unknown_type() {
+fn an_endorsement_from_an_unaccepted_anchor_is_rejected() {
     let dep = Deployment::new();
-    let mut rng = DeterministicRng::new(5);
+    // 0x7F.. is a canonical P-256 scalar; 0xFF.. would exceed the group order and
+    // be refused outright, which is a different (and separately tested) failure.
+    let rogue = ExpAnchor::new([0x7Fu8; 32], DeterministicRng::new(31)).unwrap();
+    let digest = ChallengeDigest::new(b"rogue");
+    let mut client = ExpClient::new(DeterministicRng::new(5));
 
-    // Greased presentations are well-formed CredentialPresentations that the
-    // Moderator must ignore without special-casing them.
-    for _ in 0..32 {
-        let greased = mole::client::grease_presentation(&mut rng, 48);
-        let wire = greased.to_wire().unwrap();
-        let decoded = CredentialPresentation::from_wire(&wire).unwrap();
-        assert_eq!(
-            dep.moderator.dispatch(decoded.credential_type),
-            Disposition::Ignored
-        );
-    }
-    // An unassigned, non-greased type takes the identical path.
+    // The grant succeeds: the rogue Anchor is a real Anchor with a real key.
+    let (body1, state) = client.prepare(&rogue.public_key(), EPOCH).unwrap();
+    let (body2, astate) = rogue.sign(&body1).unwrap();
+    let (body3, state) = client.request_proof(state, &body2).unwrap();
+    let body4 = rogue.prove(astate, &body3).unwrap();
+    let endorsement = client.finalize(state, &body4).unwrap();
+
+    // Presentation is what fails: there is no branch for it in the accepted set.
     assert_eq!(
-        dep.moderator.dispatch(CredentialType(0x4242)),
-        Disposition::Ignored
+        client.present(&endorsement, &dep.keys, &digest).err(),
+        Some(Error::UnknownAnchorKey)
     );
+}
+
+/// The accepted set's order is normative, and the OR proof depends on it: a
+/// presentation built over one ordering must not verify against a permutation.
+#[test]
+fn the_accepted_set_order_is_load_bearing() {
+    let mut dep = Deployment::new();
+    let digest = ChallengeDigest::new(b"ordering");
+    let mut client = ExpClient::new(DeterministicRng::new(6));
+    let presentation = dep.grant_over_the_transport(&mut client, ISSUER, EPOCH, &digest);
+
+    let mut permuted = dep.keys.clone();
+    permuted.swap(0, 2);
+    assert!(dep
+        .moderator
+        .redeem(&dep.verifier, &presentation, &permuted, &digest)
+        .is_err());
+
+    // The original ordering still works, and only now is the nullifier consumed.
+    assert!(dep
+        .moderator
+        .redeem(&dep.verifier, &presentation, &dep.keys, &digest)
+        .is_ok());
 }

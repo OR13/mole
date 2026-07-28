@@ -3,9 +3,9 @@
 //!
 //! # What this is
 //!
-//! Unlike [`super::insecure_mock`], this is the real construction over a real
-//! curve: blinding works, the Anchor never learns the nullifier, issuer hiding is
-//! a genuine 1-of-n OR proof, and verification needs only public keys.
+//! The real construction over a real curve: blinding works, the Anchor never learns
+//! the nullifier, issuer hiding is a genuine 1-of-n OR proof, and verification needs
+//! only public keys.
 //!
 //! It follows
 //! [`ihat-rs`](https://github.com/Moderation-of-unLinkable-Endorsements/ihat-rs)
@@ -46,15 +46,11 @@
 //!   `(T₁', T₂', r')` already is one: `finalize` checks `Y'·r' = Z'·e'a' + T₁'` and
 //!   `G·r' = X·e'a' + T₂'`, which together prove the Anchor used a single `x` for
 //!   both `Z' = x·Y'` and `X = x·G`. A separate proof would be redundant.
-//! * **The Pedersen generator is per-context, not fixed.** Upstream PR #39 defines
-//!   `H = Hash2Curve("IHAT second generator")`, one global generator. `ihat-rs`
-//!   derives `H` from `endorsement_context`, binding the context into `C`
-//!   structurally. It is load-bearing: a context mismatch makes the Client's
-//!   Pedersen check fail at finalize. See [#5].
-//! * **Points are compressed.** PR #39 declares `uncompressed bytes[65]`;
-//!   `ihat-rs` and protocols §4.1 both use 33-byte compressed. See [#1].
-//! * **The OR proof is `O(n)` CDS.** PR #39 specifies an `O(log n)` trapdoor
-//!   commitment tree. `ihat-rs` uses one Schnorr transcript per key. See [#6].
+//! * **The Pedersen generator is per-context, not global.** `H` is derived from
+//!   `endorsement_context`, binding it into `C` structurally. Load-bearing: a
+//!   context mismatch makes the Client's Pedersen check fail at finalize. See [#5].
+//! * **Points are compressed**, 33 bytes, as protocols §4.1 says. See [#1].
+//! * **The OR proof is `O(n)` CDS** — one Schnorr transcript per key. See [#6].
 //! * **`m` does not exist.** The draft's `m` is just the nullifier: `ihat-rs`
 //!   carries `nf` and `endorsement_context` as two separate fields and computes
 //!   `Y = H₁(nf)`. See [#7].
@@ -62,8 +58,8 @@
 //! # Why you still must not deploy it
 //!
 //! `ihat-rs` says it of itself: "This code has not been audited." The construction
-//! has no security proof and no public cryptanalysis, and it is still moving —
-//! upstream PR #38 patched a "PQ tagging attack" and PR #39 is open.
+//! has no security proof and no public cryptanalysis, and it is still being revised
+//! upstream.
 //!
 //! And one thing cannot be reconciled. Protocols §4.1.3 requires that "`Present`
 //! MUST bind `challenge_digest` into the proof transcript" and that "`Verify` MUST
@@ -414,9 +410,8 @@ struct Branch {
 /// **Constant-time in `real_index`.** No control flow or indexing depends on it:
 /// the real base is recovered by a `subtle` select across the whole accepted set,
 /// every branch computes a simulated commitment, and the honest one is selected in.
-/// A version that branched on the index — as an earlier revision of this module
-/// did — leaks through timing and cache behaviour exactly the thing issuer hiding
-/// exists to conceal.
+/// Branching on the index would leak, through timing and cache behaviour, exactly
+/// the thing issuer hiding exists to conceal.
 fn or_prove<R: RandomSource>(
     rng: &mut R,
     accepted: &[ProjectivePoint],

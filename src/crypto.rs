@@ -10,23 +10,18 @@
 //! > section are opaque byte strings produced and consumed by the functions named
 //! > below.
 //!
-//! `[CRYPTO]` ("MoLE Cryptography", `draft-authors-mole-crypto`) is cited with no
-//! date in `draft-jms-mole-protocols-00`. It has since been written — the file
-//! landed in the upstream repository on 15 July 2026 — but it is not on the IETF
-//! Datatracker, is not submitted, and does not specify enough to implement
-//! interoperably: the group is named only by a forward reference the architecture
-//! draft does not satisfy, there are no domain separation tags, and there are no
-//! test vectors. The draft additionally
-//! notes that "IHAT is a placeholder name" and that the two grant exchanges still
-//! need a correlation mechanism.
+//! `[CRYPTO]` ("MoLE Cryptography", `draft-authors-mole-crypto`) has been written
+//! but is not on the IETF Datatracker and does not specify enough to implement
+//! interoperably: no group named directly, no domain separation tags, no test
+//! vectors. The draft also notes that "IHAT is a placeholder name" and that the two
+//! grant exchanges still need a correlation mechanism.
 //!
-//! `crypto::exp_ihat` (feature `exp-ihat`) implements the construction anyway, over
-//! P-256, by following
+//! `crypto::exp_ihat` (feature `exp-ihat`) implements the construction over P-256 by
+//! following
 //! [`ihat-rs`](https://github.com/Moderation-of-unLinkable-Endorsements/ihat-rs) —
 //! the reference implementation published in the MoLE org by a draft author — rather
-//! than the draft's prose. It settles the group, the DSTs, the encodings and both
-//! Fiat–Shamir transcripts that the draft leaves open, and `interop/` cross-verifies
-//! in both directions. It departs from the draft in five places, each an open issue.
+//! than the prose, which settles the group, the DSTs, the encodings and both
+//! Fiat–Shamir transcripts. `interop/` cross-verifies in both directions.
 //!
 //! Longfellow (Section 4.2) similarly requires the proving system of
 //! `draft-google-cfrg-libzk` plus an out-of-band circuit, and ACT (Section 5.1)
@@ -163,5 +158,3 @@ pub trait LongfellowVerifier {
 
 #[cfg(feature = "exp-ihat")]
 pub mod exp_ihat;
-#[cfg(feature = "insecure-mock")]
-pub mod insecure_mock;

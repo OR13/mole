@@ -34,13 +34,11 @@
 //! > section are opaque byte strings produced and consumed by the functions named
 //! > below.
 //!
-//! `[CRYPTO]` has since been written — `draft-authors-mole-crypto.md` landed in the
-//! upstream repository on 15 July 2026 — but it is not on the IETF Datatracker and
-//! is not yet an interoperable specification: it names no group directly, supplies
-//! no domain separation tag, and publishes no test vectors. Open upstream PR #39
-//! adds message structures and an OR-proof construction, but leaves the group to a
-//! forward reference the architecture draft does not satisfy, and types `m` and
-//! omits `challenge_digest` in ways that contradict protocols Section 4.1.3.
+//! `[CRYPTO]` has since been written, but it is not on the IETF Datatracker and is
+//! not an interoperable specification: it names no group directly, supplies no
+//! domain separation tag, and publishes no test vectors. The MoLE org does publish a
+//! reference implementation, `ihat-rs`, which settles all of that — so that is what
+//! `exp-ihat` follows.
 //!
 //! The other schemes are likewise external: Longfellow needs
 //! `draft-google-cfrg-libzk` plus an out-of-band circuit, ACT needs
@@ -48,16 +46,12 @@
 //! RFC 9578 issuance. So the cryptographic surface here is the trait boundary in
 //! [`crypto`], and the default build invents no scheme to fill it.
 //!
-//! Two off-by-default features do fill it, neither deployable:
-//!
-//! * `insecure-mock` — [`crypto::insecure_mock`] fakes the *interface* so the
-//!   encoding and state-machine layers can be driven end to end. Deliberately and
-//!   thoroughly insecure; read its module documentation before touching it.
-//! * `exp-ihat` — `crypto::exp_ihat` implements the *construction* over P-256,
-//!   aligned byte-for-byte with `ihat-rs`, the reference implementation published in
-//!   the MoLE org by a draft author, and cross-verified against it in both
-//!   directions. The security properties are real and it interoperates — but
-//!   `ihat-rs` is explicit that it has not been audited. See `EXP-IHAT-PROFILE.md`.
+//! The off-by-default `exp-ihat` feature fills it: `crypto::exp_ihat` implements
+//! IHAT over P-256, aligned byte-for-byte with `ihat-rs`, the reference
+//! implementation published in the MoLE org by a draft author, and cross-verified
+//! against it in both directions. The security properties are real and it
+//! interoperates — but `ihat-rs` is explicit that it has not been audited. Not
+//! deployable. See `EXP-IHAT-PROFILE.md`.
 //!
 //! ## Example: a Moderator challenge, and a Client answering it
 //!
