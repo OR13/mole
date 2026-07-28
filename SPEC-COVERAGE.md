@@ -80,12 +80,19 @@ and are not specification requirements:
    probability" without fixing a value.
 2. **The wire vectors** in `tests/wire_vectors.rs`. The drafts publish none.
 
-**The `exp-ihat` feature is the exception, and it is a large one.** It guesses ten
-parameters the crypto draft leaves open — group, hash, DSTs, transcript encodings,
-the Pedersen generator, the OR-proof construction, the definition of `m`, and where
-`challenge_digest` binds. It is off by default, `publish = false`, and every guess
-is an open issue indexed by [#13]. See `EXP-IHAT-PROFILE.md`. Nothing in that
-profile should be read as a claim about what MoLE specifies.
+**The `exp-ihat` feature is the exception.** It implements IHAT over **P-256** —
+the group both MoLE drafts point at — using RFC 9380 `P256_XMD:SHA-256_SSWU_RO_`
+for hash-to-curve and `Hash2Curve("IHAT second generator")` for the Pedersen
+generator, both as specified. Six things remain guessed or deviated: point
+compression ([#1], the two drafts disagree), the DST ([#2], none is specified), the
+`e = H(...)` transcript ([#3], [#4], where the profile does not yet use the SHAKE128
+sponge the crypto draft now points at), `C'` ([#5], still undefined upstream), the
+OR proof ([#6], the profile keeps a textbook CDS rather than PR #39's unmerged
+commitment tree), `m` ([#7]) and `challenge_digest` ([#8]) — the last two being
+places where following the crypto draft would produce something that cannot satisfy
+§4.1.3 at all. It is off by default, `publish = false`, and every item is an open
+issue indexed by [#13]. See `EXP-IHAT-PROFILE.md`. Nothing in that profile should be
+read as a claim about what MoLE specifies.
 
 ## Things the drafts leave open
 
@@ -96,8 +103,8 @@ them:
   2026, PR #38) but is **not** on the Datatracker and is not an interoperable
   specification: no group, no hash, no DSTs, no wire structures, no test vectors,
   and PR #39 is still open to "try to define proof". IHAT can be *implemented* —
-  `crypto::exp_ihat` does — but not interoperably, and not without inventing ten
-  parameters ([#13]).
+  `crypto::exp_ihat` does over P-256 — but not interoperably, and not without
+  filling in six parameters it still does not supply ([#13]).
 - IHAT's two grant exchanges have no defined correlation mechanism — the draft
   offers "either `[CRYPTO]` adds a session identifier … or this document mandates
   connection reuse" and picks neither ([#11]). This is the sharpest gap, and it is
@@ -107,9 +114,12 @@ them:
   `t'` and `a'` across two grants recovers the Anchor's secret key by subtraction,
   since `a'` is sent to the Client in the clear ([#9]). The protocols draft
   constrains only the Client's state reuse.
-- The group is ambiguous across drafts: `Point[33]` implies a SEC1 256-bit curve,
-  while `draft-schlesinger-cfrg-act-01` uses 32-byte ristretto255 and upstream
-  issue #37 folds ACT into the crypto draft ([#1]).
+- The group is P-256 by inference, not statement: the crypto draft says
+  "`{{ARCH}}` currently instantiates this protocol with P-256" and the architecture
+  draft contains no group instantiation at all. It is corroborated only by
+  `Point[33]` and PR #39's `bytes[65]` both being P-256 SEC1 widths — which is also
+  the defect, since those two are the compressed and uncompressed encodings and the
+  drafts must pick one ([#1]).
 - ACT's `Challenge` must express a predicate and a charged amount; its contents are
   undefined.
 - Reverse flow has no device binding, so an update is not provably bound to the
@@ -121,6 +131,13 @@ them:
   listed as a privacy consideration to be written.
 
 [#1]: https://github.com/OR13/mole/issues/1
+[#2]: https://github.com/OR13/mole/issues/2
+[#3]: https://github.com/OR13/mole/issues/3
+[#4]: https://github.com/OR13/mole/issues/4
+[#5]: https://github.com/OR13/mole/issues/5
+[#6]: https://github.com/OR13/mole/issues/6
+[#7]: https://github.com/OR13/mole/issues/7
+[#8]: https://github.com/OR13/mole/issues/8
 [#9]: https://github.com/OR13/mole/issues/9
 [#11]: https://github.com/OR13/mole/issues/11
 [#13]: https://github.com/OR13/mole/issues/13

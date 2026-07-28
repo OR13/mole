@@ -18,11 +18,13 @@ name = "mole"
 sha2 = { version = "0.10", default-features = false }
 base64 = { version = "0.22", default-features = false, features = ["alloc"] }
 
-# Only for the `exp-ihat` profile. Pinned to the 4.x line because 5.x requires
-# Rust 1.85 and this crate's MSRV is 1.75.
-curve25519-dalek = { version = "4.1.3", default-features = false, features = [
-    "alloc",
-    "precomputed-tables",
+# Only for the `exp-ihat` profile. P-256 is the group the drafts point at, and
+# `hash2curve` gives the RFC 9380 P256_XMD:SHA-256_SSWU_RO_ suite the crypto
+# draft's "RO based Hash2Curve" calls for. Held at the 0.13 line because 0.14
+# requires Rust 1.85 and this crate's MSRV is 1.75.
+p256 = { version = "0.13.2", default-features = false, features = [
+    "arithmetic",
+    "hash2curve",
 ], optional = true }
 
 [features]
@@ -36,11 +38,12 @@ std = []
 insecure-mock = []
 
 # Enables `crypto::exp_ihat`, an implementation of the IHAT construction from the
-# upstream `draft-authors-mole-crypto.md` with every unspecified parameter
-# GUESSED. It is not interoperable with any other implementation, has no test
-# vectors to validate against, and implements a construction that is still under
-# active revision by its authors. See `EXP-IHAT-PROFILE.md`.
-exp-ihat = ["dep:curve25519-dalek"]
+# upstream `draft-authors-mole-crypto.md` over P-256. The group, hash-to-curve
+# suite and Pedersen generator follow the draft; six further parameters it does
+# not specify are GUESSED. It is not interoperable with any other implementation,
+# has no test vectors to validate against, and implements a construction still
+# under active revision by its authors. See `EXP-IHAT-PROFILE.md`.
+exp-ihat = ["dep:p256"]
 
 [lints.rust]
 missing_docs = "warn"

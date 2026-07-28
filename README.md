@@ -38,18 +38,32 @@ landed upstream on 15 July 2026 (PR #38, closing issue #31). It is **not** on th
 IETF Datatracker — `draft-authors-mole-crypto` returns 404 — and it is not
 submitted.
 
-It is also not implementable as an interoperable specification. It runs about fifty
-lines of cryptographic content in prose, and it:
+It is also not yet an interoperable specification. On `main` it runs about fifty
+lines of cryptographic content in prose: it names no group, no hash, and no domain
+separation tag, declares TLS notation in its Conventions section and then defines
+**zero** structures, uses `C'` before defining it, leaves the Pedersen generator
+undefined, defers the OR proof to "sigma stacking", and publishes no test vectors.
 
-- names no group (the protocols draft's `Point[33]` implies a SEC1 256-bit curve;
-  the ACT draft, overlapping authors, uses ristretto255 at 32 bytes)
-- names no hash — `H` is "a hash function whose output length is sufficiently long"
-- gives no hash-to-curve suite and no domain separation tag
-- declares TLS notation in its Conventions section and then defines **zero** structures
-- uses `C'` before defining it, and leaves the Pedersen generator undefined
-- defers the OR proof to "sigma stacking" — PR #39, "Add more text to try to define
-  proof", is still open
-- publishes no test vectors
+Open [PR #39](https://github.com/Moderation-of-unLinkable-Endorsements/internet-drafts/pull/39)
+closes a good deal of that — it adds message structures, defines the second
+generator, specifies a full OR-proof construction, and routes the sigma proofs
+through `draft-irtf-cfrg-sigma-protocols` and `draft-irtf-cfrg-fiat-shamir`. What
+remains open, or newly broken, after it:
+
+- The group is named only by forward reference: "`{{ARCH}}` currently instantiates
+  this protocol with P-256" — and the architecture draft contains **no group
+  instantiation at all**.
+- The two MoLE drafts disagree on point encoding: `Point[33]` (compressed) versus
+  PR #39's `bytes[65]` (uncompressed). ACT, with overlapping authors, uses 32-byte
+  ristretto255.
+- No domain separation tag, which RFC 9380 requires.
+- `m` is typed as a 32-byte `Scalar`, which **cannot** carry the
+  `endorsement_context` that protocols §4.1.3 requires verification to expose.
+- `challenge_digest` appears in no structure and no challenge, so §4.1.3's two
+  MUSTs about binding it are unsatisfiable as written.
+- Still no test vectors, and still no correlation mechanism for the two grant
+  exchanges — PR #39 defines all four grant messages and none carries a session
+  identifier.
 
 The same protocols draft notes that "IHAT is a placeholder name," that the two
 grant exchanges still need a correlation mechanism, and that the protocols "are not
@@ -66,12 +80,12 @@ boundary in `src/crypto.rs`. Nothing in the default build invents a scheme.
 | Feature | What it is |
 |---|---|
 | `insecure-mock` | Fakes the *interface* so the encoding and state-machine layers can be tested end to end. No blindness, no issuer hiding, no public verifiability, no unlinkability. A test fixture. |
-| `exp-ihat` | Implements the *construction* from the upstream crypto draft, with all ten unspecified parameters guessed. Blindness, issuer hiding, public verifiability and unlinkability are real. Interoperability is not. |
+| `exp-ihat` | Implements the *construction* from the upstream crypto draft over **P-256**, with the six parameters it still leaves open guessed. Blindness, issuer hiding, public verifiability and unlinkability are real. Interoperability is not. |
 
 Neither is deployable. `exp-ihat` is the more dangerous of the two precisely
-because it works: it produces valid-looking endorsements under parameters this
-crate invented, against a construction with no security proof and no public
-cryptanalysis. Every guess is inventoried in
+because it works: it produces valid-looking endorsements on a real curve, under
+parameters this crate had to fill in, against a construction with no security proof
+and no public cryptanalysis. Every guess is inventoried in
 [`EXP-IHAT-PROFILE.md`](EXP-IHAT-PROFILE.md) and filed as an open issue
 ([#13](https://github.com/OR13/mole/issues/13) indexes them).
 
@@ -89,7 +103,7 @@ cryptanalysis. Every guess is inventoried in
 | Greasing: value selection, and grease-as-unknown on the Moderator | ✅ |
 | Epoch nullifier store, single-use enforcement, token nonce replay | ✅ |
 | 200/401/403 challenge semantics | ✅ |
-| IHAT cryptography | 🟡 trait boundary; `exp-ihat` implements it under guessed parameters |
+| IHAT cryptography | 🟡 trait boundary; `exp-ihat` implements it over P-256 under partly guessed parameters |
 | Longfellow proving/verifying | ❌ needs `draft-google-cfrg-libzk` + circuit |
 | ACT spend/refund | ❌ needs `draft-schlesinger-cfrg-act` |
 | Privacy Pass issuance (VOPRF, batched tokens) | ❌ needs RFC 9578 impl |
@@ -108,8 +122,8 @@ mole-exp = { git = "https://github.com/OR13/mole" }
 ```
 
 The library is still `mole` to import. Two dependencies in the default build,
-`sha2` and `base64`; `exp-ihat` adds `curve25519-dalek`. `#![no_std]` with `alloc`
-throughout, including the profile; `forbid(unsafe_code)`.
+`sha2` and `base64`; `exp-ihat` adds `p256`. `#![no_std]` with `alloc` throughout,
+including the profile; `forbid(unsafe_code)`.
 
 ```rust
 use mole::binding::ChallengeDigest;
@@ -169,7 +183,7 @@ That is `moderator::NonceStore`, kept separate from the epoch `NullifierStore`.
 ## Tests
 
 ```
-cargo test --all-features                        # 100 tests
+cargo test --all-features                        # 102 tests
 cargo clippy --all-features --all-targets
 RUSTDOCFLAGS="-D warnings" cargo doc --all-features --no-deps
 cargo build --no-default-features                # no_std
@@ -197,9 +211,16 @@ Jackson (Mozilla), and Thibault Meunier (Cloudflare):
 
 Plus, for the `exp-ihat` profile only,
 [`draft-authors-mole-crypto.md`](https://github.com/Moderation-of-unLinkable-Endorsements/internet-drafts/blob/main/draft-authors-mole-crypto.md)
-— repository `main` as of 28 July 2026. It has no Datatracker entry and no revision
-number, so there is no stable identifier to track it by; the profile is pinned to a
-reading of the file, not to a published draft.
+— repository `main` as of 28 July 2026, with the group and second generator taken
+from open [PR #39](https://github.com/Moderation-of-unLinkable-Endorsements/internet-drafts/pull/39).
+It has no Datatracker entry and no revision number, so there is no stable
+identifier to track it by; the profile is pinned to a reading of the file, not to a
+published draft.
+
+Transitively, `exp-ihat` also relies on RFC 9380 for hash-to-curve. PR #39 further
+points the sigma proofs at `draft-irtf-cfrg-sigma-protocols-02` and
+`draft-irtf-cfrg-fiat-shamir-02`, which this profile does **not** yet follow — see
+[`EXP-IHAT-PROFILE.md`](EXP-IHAT-PROFILE.md).
 
 Upstream source: [Moderation-of-unLinkable-Endorsements/internet-drafts](https://github.com/Moderation-of-unLinkable-Endorsements/internet-drafts).
 

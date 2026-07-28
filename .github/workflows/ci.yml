@@ -50,9 +50,9 @@ jobs:
       - name: Build for a bare-metal target
         run: cargo build --no-default-features --target thumbv7em-none-eabi
 
-      # The experimental IHAT profile pulls in curve25519-dalek, so it gets its
-      # own no_std check — the point of the profile is not to cost the core
-      # crate its bare-metal story.
+      # The experimental IHAT profile pulls in p256, so it gets its own no_std
+      # check — the point of the profile is not to cost the core crate its
+      # bare-metal story.
       - name: Build the exp-ihat profile for a bare-metal target
         run: cargo build --no-default-features --features exp-ihat --target thumbv7em-none-eabi
 

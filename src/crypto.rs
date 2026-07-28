@@ -14,14 +14,16 @@
 //! date in `draft-jms-mole-protocols-00`. It has since been written — the file
 //! landed in the upstream repository on 15 July 2026 — but it is not on the IETF
 //! Datatracker, is not submitted, and does not specify enough to implement
-//! interoperably: no group, no hash, no domain separation tags, no wire structures,
-//! no test vectors, and an open PR to "try to define proof". The draft additionally
+//! interoperably: the group is named only by a forward reference the architecture
+//! draft does not satisfy, there are no domain separation tags, and there are no
+//! test vectors. The draft additionally
 //! notes that "IHAT is a placeholder name" and that the two grant exchanges still
 //! need a correlation mechanism.
 //!
-//! `crypto::exp_ihat` (feature `exp-ihat`) implements the construction anyway, by
-//! guessing all of the above. It is not interoperable with anything and exists to
-//! find out what implementing IHAT requires.
+//! `crypto::exp_ihat` (feature `exp-ihat`) implements the construction anyway, over
+//! P-256 — the group the drafts point at — filling in the parameters they still do
+//! not supply. It is not interoperable with anything and exists to find out what
+//! implementing IHAT requires.
 //!
 //! Longfellow (Section 4.2) similarly requires the proving system of
 //! `draft-google-cfrg-libzk` plus an out-of-band circuit, and ACT (Section 5.1)

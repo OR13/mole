@@ -36,9 +36,11 @@
 //!
 //! `[CRYPTO]` has since been written — `draft-authors-mole-crypto.md` landed in the
 //! upstream repository on 15 July 2026 — but it is not on the IETF Datatracker and
-//! is not an interoperable specification: it names no group, no hash, and no domain
-//! separation tags, declares TLS notation without defining a single structure, and
-//! publishes no test vectors.
+//! is not yet an interoperable specification: it names no group directly, supplies
+//! no domain separation tag, and publishes no test vectors. Open upstream PR #39
+//! adds message structures and an OR-proof construction, but leaves the group to a
+//! forward reference the architecture draft does not satisfy, and types `m` and
+//! omits `challenge_digest` in ways that contradict protocols Section 4.1.3.
 //!
 //! The other schemes are likewise external: Longfellow needs
 //! `draft-google-cfrg-libzk` plus an out-of-band circuit, ACT needs
@@ -52,8 +54,10 @@
 //!   encoding and state-machine layers can be driven end to end. Deliberately and
 //!   thoroughly insecure; read its module documentation before touching it.
 //! * `exp-ihat` — `crypto::exp_ihat` implements the *construction* from the upstream
-//!   crypto draft with all ten unspecified parameters guessed. The security
-//!   properties are real; interoperability is not. See `EXP-IHAT-PROFILE.md`.
+//!   crypto draft over P-256, following the draft for the group, the RFC 9380
+//!   hash-to-curve suite and the Pedersen generator, and guessing the six parameters
+//!   it still does not supply. The security properties are real; interoperability is
+//!   not. See `EXP-IHAT-PROFILE.md`.
 //!
 //! ## Example: a Moderator challenge, and a Client answering it
 //!

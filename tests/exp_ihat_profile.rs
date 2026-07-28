@@ -257,13 +257,48 @@ fn malformed_presentations_are_rejected() {
     assert!(ExpVerifier.verify(&[], &[], &cd).is_err());
 }
 
-/// The `Point[33]` encoding this profile invents keeps the draft's width, so
-/// Anchor keys still round-trip through the spec's `ihat::Challenge`.
+/// Anchor keys are genuine SEC1 compressed P-256 points, which is exactly the
+/// `opaque Point[33]` the protocols draft specifies.
+///
+/// This is the one place switching from ristretto255 to P-256 *removed* an
+/// invention rather than adding one: the profile used to pad a 32-byte ristretto
+/// encoding with a tag byte to reach 33. Now the width is the encoding.
 #[test]
-fn public_keys_fit_the_drafts_point_width() {
-    let a = anchor(1, 42);
-    let pk: Point = a.public_key();
-    assert_eq!(pk.0.len(), 33);
-    // Tag byte marks it as this profile's ristretto encoding, not SEC1.
-    assert_eq!(pk.0[0], 0x00);
+fn public_keys_are_sec1_compressed_p256_points() {
+    for seed in 1u8..12 {
+        let pk: Point = anchor(seed, u64::from(seed) + 500).public_key();
+        assert_eq!(pk.0.len(), 33);
+        // SEC1 compressed: 0x02 for even Y, 0x03 for odd. Never 0x04
+        // (uncompressed), never 0x00 (the identity, or our old tag hack).
+        assert!(
+            pk.0[0] == 0x02 || pk.0[0] == 0x03,
+            "seed {seed}: leading byte {:#04x} is not a SEC1 compressed prefix",
+            pk.0[0]
+        );
+    }
+}
+
+/// Both SEC1 compressed prefixes actually occur, so the assertion above is not
+/// passing by only ever seeing one of them.
+#[test]
+fn both_sec1_parity_prefixes_occur() {
+    let prefixes: Vec<u8> = (1u8..40)
+        .map(|seed| anchor(seed, u64::from(seed)).public_key().0[0])
+        .collect();
+    assert!(prefixes.contains(&0x02), "no even-Y key generated");
+    assert!(prefixes.contains(&0x03), "no odd-Y key generated");
+}
+
+/// The identity has no 33-byte SEC1 encoding, so it must be refused rather than
+/// truncated into something that looks like a point.
+#[test]
+fn the_identity_is_not_a_valid_point() {
+    let keys = vec![Point([0u8; 33])];
+    let cd = digest(b"identity");
+    // An all-zero Point[33] is the SEC1 identity padded out; it is not decodable
+    // as a group element.
+    assert_eq!(
+        ExpVerifier.verify(&[0u8; 240], &keys, &cd).unwrap_err(),
+        Error::InvalidGroupElement
+    );
 }
