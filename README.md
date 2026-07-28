@@ -2,7 +2,8 @@
 
 An experimental Rust implementation of **MoLE** — Moderation of unLinkable
 Endorsements — covering the parts that the IETF drafts actually specify, plus an
-explicitly-guessed IHAT profile that is not interoperable with anything.
+IHAT profile that cross-verifies against the reference implementation the MoLE
+authors publish.
 
 Not published to crates.io, and `publish = false` in the manifest. The `-exp`
 suffix is load-bearing.
@@ -80,14 +81,20 @@ boundary in `src/crypto.rs`. Nothing in the default build invents a scheme.
 | Feature | What it is |
 |---|---|
 | `insecure-mock` | Fakes the *interface* so the encoding and state-machine layers can be tested end to end. No blindness, no issuer hiding, no public verifiability, no unlinkability. A test fixture. |
-| `exp-ihat` | Implements the *construction* from the upstream crypto draft over **P-256**, with the six parameters it still leaves open guessed. Blindness, issuer hiding, public verifiability and unlinkability are real. Interoperability is not. |
+| `exp-ihat` | Implements the *construction* over **P-256**, aligned byte-for-byte with [`ihat-rs`](https://github.com/Moderation-of-unLinkable-Endorsements/ihat-rs), the reference implementation published by a MoLE draft author. **Cross-verified in both directions.** Blindness, issuer hiding, public verifiability and unlinkability are real. |
 
 Neither is deployable. `exp-ihat` is the more dangerous of the two precisely
-because it works: it produces valid-looking endorsements on a real curve, under
-parameters this crate had to fill in, against a construction with no security proof
-and no public cryptanalysis. Every guess is inventoried in
-[`EXP-IHAT-PROFILE.md`](EXP-IHAT-PROFILE.md) and filed as an open issue
-([#13](https://github.com/OR13/mole/issues/13) indexes them).
+because it works, and now interoperates: it produces endorsements the authors' own
+implementation accepts, for a construction that `ihat-rs` itself says "has not been
+audited" and that has no security proof or public cryptanalysis. Interoperability is
+not soundness.
+
+One thing cannot be reconciled: `ihat-rs` has **no `challenge_digest` anywhere**, so
+protocols §4.1.3's two MUSTs about binding it are satisfied by nobody. The profile
+exposes `ChallengeBinding` with two modes — one byte-compatible with `ihat-rs`, one
+compliant with §4.1.3 — because they cannot be the same thing until upstream
+decides. See [`EXP-IHAT-PROFILE.md`](EXP-IHAT-PROFILE.md) and
+[#13](https://github.com/OR13/mole/issues/13).
 
 ## What is implemented
 
@@ -103,7 +110,7 @@ and no public cryptanalysis. Every guess is inventoried in
 | Greasing: value selection, and grease-as-unknown on the Moderator | ✅ |
 | Epoch nullifier store, single-use enforcement, token nonce replay | ✅ |
 | 200/401/403 challenge semantics | ✅ |
-| IHAT cryptography | 🟡 trait boundary; `exp-ihat` implements it over P-256 under partly guessed parameters |
+| IHAT cryptography | 🟡 trait boundary; `exp-ihat` implements it over P-256, cross-verified against `ihat-rs` |
 | Longfellow proving/verifying | ❌ needs `draft-google-cfrg-libzk` + circuit |
 | ACT spend/refund | ❌ needs `draft-schlesinger-cfrg-act` |
 | Privacy Pass issuance (VOPRF, batched tokens) | ❌ needs RFC 9578 impl |
@@ -183,7 +190,8 @@ That is `moderator::NonceStore`, kept separate from the epoch `NullifierStore`.
 ## Tests
 
 ```
-cargo test --all-features                        # 102 tests
+cargo test --all-features                        # 109 tests
+cargo test --manifest-path interop/Cargo.toml     # 4 cross-verification tests
 cargo clippy --all-features --all-targets
 RUSTDOCFLAGS="-D warnings" cargo doc --all-features --no-deps
 cargo build --no-default-features                # no_std
@@ -196,9 +204,15 @@ only rustdoc will catch.
 `tests/wire_vectors.rs` holds byte-exact hex vectors — the drafts publish none, so
 these are this crate's, offered for cross-implementation checking.
 `tests/appendix_a_flow.rs` drives the complete exchange from Appendix A of the
-protocols draft. `tests/exp_ihat_profile.rs` exercises the experimental profile;
-there are deliberately no wire vectors for it, because any vectors would encode
-this crate's guesses as though they were the specification.
+protocols draft. `tests/exp_ihat_profile.rs` exercises the experimental profile.
+
+`interop/` is a detached package that differential-tests the profile against
+`ihat-rs` in both directions — our presentations verify under theirs, theirs verify
+under ours, and re-encoding is byte-identical. Since neither the drafts nor
+`ihat-rs` publish test vectors, that cross-check stands in for them, and it is
+stronger: it exercises both roles rather than fixed byte strings. It lives in its
+own package because it needs a git dependency and Cargo cannot make
+dev-dependencies optional.
 
 ## Drafts tracked
 
@@ -209,7 +223,14 @@ Jackson (Mozilla), and Thibault Meunier (Cloudflare):
 - [`draft-jms-mole-protocols-00`](https://datatracker.ietf.org/doc/draft-jms-mole-protocols/)
 - [`draft-jms-mole-http-transport-00`](https://datatracker.ietf.org/doc/draft-jms-mole-http-transport/)
 
-Plus, for the `exp-ihat` profile only,
+For the `exp-ihat` profile the normative artifact is
+[`ihat-rs`](https://github.com/Moderation-of-unLinkable-Endorsements/ihat-rs)
+(pinned by revision in `interop/Cargo.toml`), not the prose. Where the two disagree
+— the issuance transcript, the Pedersen generator, point compression, the OR proof,
+the existence of `m` — the profile follows the code, because the code is executable
+and the draft is not.
+
+Also relevant,
 [`draft-authors-mole-crypto.md`](https://github.com/Moderation-of-unLinkable-Endorsements/internet-drafts/blob/main/draft-authors-mole-crypto.md)
 — repository `main` as of 28 July 2026, with the group and second generator taken
 from open [PR #39](https://github.com/Moderation-of-unLinkable-Endorsements/internet-drafts/pull/39).

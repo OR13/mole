@@ -18,7 +18,7 @@ Legend: ✅ implemented · 🟡 partial, see note · ⬜ structures only, semant
 | 3.2 | Greasing | ✅ | `client::grease_presentation` picks from the 16 reserved values with a random body; `client::choose_presentation` also declines optional challenges. `moderator::dispatch` cannot special-case grease. |
 | 3.3 | Challenge Binding | ✅ | `binding::ChallengeDigest`. SHA-256 over the TLS-presentation octets; `from_base64url` decodes before hashing. |
 | 4 | Endorsement Protocols | ✅ | `endorsement::{EndorsementRequest, EndorsementResponse}` + both media type constants. |
-| 4.1 | IHAT | 🟡 | `endorsement::ihat` has `Challenge` (ordered `Point keys<V>`) and `Presentation`. Crypto is the trait boundary `crypto::{IhatAnchor, IhatClient, IhatVerifier}`; `crypto::exp_ihat` implements it under guessed parameters (`EXP-IHAT-PROFILE.md`). `[CRYPTO]` exists upstream but is unsubmitted and not interoperably specified. |
+| 4.1 | IHAT | 🟡 | `endorsement::ihat` has `Challenge` (ordered `Point keys<V>`) and `Presentation`. Crypto is the trait boundary `crypto::{IhatAnchor, IhatClient, IhatVerifier}`; `crypto::exp_ihat` implements it over P-256, cross-verified in both directions against [`ihat-rs`](https://github.com/Moderation-of-unLinkable-Endorsements/ihat-rs) (`interop/`). `[CRYPTO]` itself remains unsubmitted and not interoperably specified — the reference implementation, not the prose, is what this crate follows. |
 | 4.1.1 | Configuration | 🟡 | `pkA` and `endorsement_context` are trait/API parameters. There is no config-document parser because §6 does not define one. |
 | 4.1.2 | Grant | 🟡 | Two exchanges, `Prepare`/`Sign`/`RequestProof`/`Prove`/`Finalize` as trait methods, implemented by `exp_ihat`. `finalize` takes state **by value**, enforcing "MUST NOT retry with the same state." The draft's open TODO on correlating the two exchanges is unresolved upstream ([#11]). The draft also fails to require the *Anchor* to use fresh per-session nonces, which key recovery depends on ([#9]). |
 | 4.1.3 | Redemption | ✅ | `moderator::Moderator::redeem` runs the checks in order: verify, epoch, nullifier freshness. Key order is preserved by `ihat::Challenge`, and `exp_ihat`'s OR proof matches branches to keys by position as required. |
@@ -80,19 +80,25 @@ and are not specification requirements:
    probability" without fixing a value.
 2. **The wire vectors** in `tests/wire_vectors.rs`. The drafts publish none.
 
-**The `exp-ihat` feature is the exception.** It implements IHAT over **P-256** —
-the group both MoLE drafts point at — using RFC 9380 `P256_XMD:SHA-256_SSWU_RO_`
-for hash-to-curve and `Hash2Curve("IHAT second generator")` for the Pedersen
-generator, both as specified. Six things remain guessed or deviated: point
-compression ([#1], the two drafts disagree), the DST ([#2], none is specified), the
-`e = H(...)` transcript ([#3], [#4], where the profile does not yet use the SHAKE128
-sponge the crypto draft now points at), `C'` ([#5], still undefined upstream), the
-OR proof ([#6], the profile keeps a textbook CDS rather than PR #39's unmerged
-commitment tree), `m` ([#7]) and `challenge_digest` ([#8]) — the last two being
-places where following the crypto draft would produce something that cannot satisfy
-§4.1.3 at all. It is off by default, `publish = false`, and every item is an open
-issue indexed by [#13]. See `EXP-IHAT-PROFILE.md`. Nothing in that profile should be
-read as a claim about what MoLE specifies.
+**The `exp-ihat` feature is the exception, and it now follows code rather than
+prose.** It implements IHAT over **P-256**, aligned byte-for-byte with `ihat-rs`,
+the reference implementation published in the MoLE org by a draft author. Group,
+point encoding, DSTs, hash-to-curve suite, the Pedersen generator, both Fiat–Shamir
+transcripts and the wire framing all come from there, and `interop/` verifies in
+both directions that presentations cross-validate and re-encode identically.
+
+Where `ihat-rs` and the drafts disagree the profile follows `ihat-rs`, and each
+disagreement is an open issue: point compression ([#1]), the issuance transcript
+binding `X̂` and the context ([#4]), the Pedersen generator being per-context rather
+than global ([#5]), the OR proof being `O(n)` CDS rather than PR #39's commitment
+tree ([#6]), and `m` not existing at all ([#7]).
+
+**One thing cannot be reconciled.** `ihat-rs` has no `challenge_digest` anywhere, so
+§4.1.3's two MUSTs about binding it are satisfied by no implementation. The profile
+exposes `ChallengeBinding` with a mode for each side of that contradiction ([#8]).
+It is off by default, `publish = false`, and everything is indexed by [#13]. See
+`EXP-IHAT-PROFILE.md`. Nothing in the profile should be read as a claim about what
+MoLE specifies — only about what its authors' code does.
 
 ## Things the drafts leave open
 
@@ -103,8 +109,9 @@ them:
   2026, PR #38) but is **not** on the Datatracker and is not an interoperable
   specification: no group, no hash, no DSTs, no wire structures, no test vectors,
   and PR #39 is still open to "try to define proof". IHAT can be *implemented* —
-  `crypto::exp_ihat` does over P-256 — but not interoperably, and not without
-  filling in six parameters it still does not supply ([#13]).
+  `crypto::exp_ihat` does over P-256 — but by following `ihat-rs`, the authors'
+  reference implementation, which settles the group, DSTs, encodings and transcripts
+  the draft leaves open, and which departs from the draft in five places ([#13]).
 - IHAT's two grant exchanges have no defined correlation mechanism — the draft
   offers "either `[CRYPTO]` adds a session identifier … or this document mandates
   connection reuse" and picks neither ([#11]). This is the sharpest gap, and it is

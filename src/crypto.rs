@@ -21,9 +21,12 @@
 //! need a correlation mechanism.
 //!
 //! `crypto::exp_ihat` (feature `exp-ihat`) implements the construction anyway, over
-//! P-256 — the group the drafts point at — filling in the parameters they still do
-//! not supply. It is not interoperable with anything and exists to find out what
-//! implementing IHAT requires.
+//! P-256, by following
+//! [`ihat-rs`](https://github.com/Moderation-of-unLinkable-Endorsements/ihat-rs) —
+//! the reference implementation published in the MoLE org by a draft author — rather
+//! than the draft's prose. It settles the group, the DSTs, the encodings and both
+//! Fiat–Shamir transcripts that the draft leaves open, and `interop/` cross-verifies
+//! in both directions. It departs from the draft in five places, each an open issue.
 //!
 //! Longfellow (Section 4.2) similarly requires the proving system of
 //! `draft-google-cfrg-libzk` plus an out-of-band circuit, and ACT (Section 5.1)

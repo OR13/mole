@@ -56,6 +56,21 @@ jobs:
       - name: Build the exp-ihat profile for a bare-metal target
         run: cargo build --no-default-features --features exp-ihat --target thumbv7em-none-eabi
 
+  interop:
+    name: Interop vs ihat-rs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # Differential tests against the reference implementation published by a
+      # MoLE draft author. This is the strongest validation available: neither the
+      # drafts nor ihat-rs publish test vectors, so cross-verification stands in
+      # for them. Kept in a detached package because it needs a git dependency and
+      # Cargo cannot make dev-dependencies optional.
+      - name: Cross-verify with ihat-rs
+        run: cargo test --manifest-path interop/Cargo.toml
+
   msrv:
     name: MSRV (1.75)
     runs-on: ubuntu-latest

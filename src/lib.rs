@@ -53,11 +53,11 @@
 //! * `insecure-mock` — [`crypto::insecure_mock`] fakes the *interface* so the
 //!   encoding and state-machine layers can be driven end to end. Deliberately and
 //!   thoroughly insecure; read its module documentation before touching it.
-//! * `exp-ihat` — `crypto::exp_ihat` implements the *construction* from the upstream
-//!   crypto draft over P-256, following the draft for the group, the RFC 9380
-//!   hash-to-curve suite and the Pedersen generator, and guessing the six parameters
-//!   it still does not supply. The security properties are real; interoperability is
-//!   not. See `EXP-IHAT-PROFILE.md`.
+//! * `exp-ihat` — `crypto::exp_ihat` implements the *construction* over P-256,
+//!   aligned byte-for-byte with `ihat-rs`, the reference implementation published in
+//!   the MoLE org by a draft author, and cross-verified against it in both
+//!   directions. The security properties are real and it interoperates — but
+//!   `ihat-rs` is explicit that it has not been audited. See `EXP-IHAT-PROFILE.md`.
 //!
 //! ## Example: a Moderator challenge, and a Client answering it
 //!

@@ -1,203 +1,165 @@
 # The `exp-ihat` profile
 
-**This profile is not interoperable with anything, has no test vectors, and
-implements a construction with no public cryptanalysis. It exists to find out what
-implementing IHAT actually requires. Do not deploy it.**
+**This profile interoperates with the reference implementation. That is not the
+same as being safe to deploy: `ihat-rs` says of itself "This code has not been
+audited", the construction has no security proof and no public cryptanalysis, and
+it is still being revised upstream.**
 
-`crypto::exp_ihat`, behind the off-by-default `exp-ihat` feature, implements the
-IHAT construction from the upstream
-[`draft-authors-mole-crypto.md`](https://github.com/Moderation-of-unLinkable-Endorsements/internet-drafts/blob/main/draft-authors-mole-crypto.md),
-over **P-256**.
+`crypto::exp_ihat`, behind the off-by-default `exp-ihat` feature, implements IHAT
+over NIST P-256, aligned byte-for-byte with
+[`ihat-rs`](https://github.com/Moderation-of-unLinkable-Endorsements/ihat-rs) —
+"Implementation of the endorsement issuance and redemption protocols", published in
+the MoLE org by Samuel Schlesinger, one of the draft authors.
+
+## Following code, not prose
+
+This is the profile's central decision. The crypto draft
+([`draft-authors-mole-crypto.md`](https://github.com/Moderation-of-unLinkable-Endorsements/internet-drafts/blob/main/draft-authors-mole-crypto.md))
+is about fifty lines of prose that names no group, no DST, and no wire structures.
+`ihat-rs` is 2,469 lines of executable Rust with a canonical wire format. Where they
+disagree, **`ihat-rs` wins** — it is executable, it is by an author, and
+interoperating with it is the only validation available, since neither publishes test
+vectors.
+
+Taken from `ihat-rs`, and therefore not guesses:
+
+| | |
+|---|---|
+| Group | NIST P-256 |
+| `Point` | SEC1 compressed, 33 bytes — the `opaque Point[33]` of protocols §4.1 |
+| `Scalar` | 32 bytes big-endian (SEC1 I2OSP) |
+| Hash-to-group | RFC 9380 `P256_XMD:SHA-256_SSWU_RO_` |
+| Hash-to-scalar | RFC 9380 `hash_to_field` |
+| Domain separation | `MOLE-IHAT-P256:<use>:v1` — four fixed tags |
+| `Y` | `H₁(nf)`, hash-to-group of the raw nullifier |
+| Pedersen generator | `H(endorsement_context)`, context-bound |
+| Issuance transcript | `e = H_FS(X̂, Y, Ẑ, T₁, T₂, C, endorsement_context)` |
+| OR proof | CDS 1-of-n, one `(t, c, s)` transcript per accepted key, 97 bytes each |
+| Wire framing | TLS presentation language; `VarBytes` = two-byte big-endian |
+
+The four DSTs, verbatim:
+
+```
+MOLE-IHAT-P256:H1-nullifier-to-group:v1
+MOLE-IHAT-P256:fiat-shamir-getend:v1
+MOLE-IHAT-P256:pedersen-generator-H:v1
+MOLE-IHAT-P256:fiat-shamir-or-proof:v1
+```
+
+One DST is this crate's own and never appears on the wire: scalar sampling uses
+`OR13_EXP_MOLE-V01-rand-with-P256_XMD:SHA-256_SSWU_RO_`, deliberately not claiming
+the `MOLE-IHAT` prefix.
 
 ## How this differs from `insecure_mock`
-
-The crate has two stand-ins for `[CRYPTO]` and they are not the same kind of
-thing. `insecure_mock` fakes the *interface* so the encoding and state-machine
-layers can be tested. `exp_ihat` implements the *construction* — the algebra is
-the draft's algebra, over the curve the drafts point at, and the security
-properties are real.
 
 | Property | `insecure_mock` | `exp_ihat` |
 |---|---|---|
 | Blind signing — Anchor never learns `nf` | ❌ sent in cleartext | ✅ Anchor sees only `Y' = vY` |
-| Issuer hiding | ❌ carries the Anchor's index | ✅ 1-of-n CDS OR proof |
+| Issuer hiding | ❌ carries the Anchor's index | ✅ 1-of-n CDS OR proof, constant-time in the real index |
 | Public verifiability | ❌ verifier needs every secret | ✅ public keys only |
 | Unlinkability across grants | ❌ byte-identical presentations | ✅ no shared field |
-| Challenge binding | ✅ | ✅ |
 | Real group | ❌ not curve points at all | ✅ P-256 |
-| Interoperable | ❌ | ❌ |
-| Validated against test vectors | n/a | ❌ none exist |
+| Interoperable | ❌ | ✅ with `ihat-rs`, both directions |
+| Audited | n/a | ❌ |
 
-## What is now specified rather than guessed
+## Where `ihat-rs` departs from the drafts
 
-The profile originally used ristretto255 and invented four things that P-256 makes
-unnecessary. Aligning on the drafts' group **removed** inventions:
+These are the interesting findings, and the profile follows `ihat-rs` on all of
+them.
 
-| | before | now |
-|---|---|---|
-| Group | ristretto255 (our choice) | **P-256**, per the crypto draft |
-| `Point[33]` | 32-byte ristretto plus a `0x00` tag byte | **genuine SEC1 compressed point** |
-| Hash-to-curve | `expand_message_xmd(SHA-256)` + ristretto map, our assembly | RFC 9380 **`P256_XMD:SHA-256_SSWU_RO_`**, the suite the draft's "RO based Hash2Curve" names |
-| Scalar derivation | SHA-256 widened to 64 bytes, our choice of width | RFC 9380 **`hash_to_field`**, 48 bytes for P-256 by the spec |
-| Pedersen generator | hash of our own label | **`Hash2Curve("IHAT second generator")`**, the literal string from PR #39 |
+### The issuance transcript binds more — [#4]
 
-Two notes on that.
+The crypto draft says `e = H(Y, Zhat, T1, T2, C)`. `ihat-rs` binds `X̂` and
+`endorsement_context` as well, with the comment:
 
-**SHA-256 is now the specified hash, not a preference.** `P256_XMD:SHA-256_SSWU_RO_`
-expands with SHA-256 internally, so the hash comes from the suite. The draft's `H`
-"whose output length is sufficiently long" is likewise satisfied by construction —
-`hash_to_field` for P-256 expands to 48 bytes per element before reduction, which
-is what keeps scalars unbiased.
+> strengthened to bind the *full* statement: the rerandomised key `X_hat` — so a
+> proof cannot be transported to a different `X_hat`
 
-**The `Point[33]` hack is gone.** This is the clearest win. A compressed SEC1 P-256
-point is exactly 33 bytes, so `opaque Point[33]` from
-`draft-jms-mole-protocols-00` §4.1 is the encoding rather than something we pad to
-fit. `tests/exp_ihat_profile.rs` asserts the leading byte is `0x02` or `0x03` and
-that both parities actually occur.
+So the reference implementation's author considered the draft's transcript
+insufficient and strengthened it. An earlier revision of this profile followed the
+draft literally; it now matches `ihat-rs`.
 
-## What is still guessed
+### There is no separate DLEQ proof — [#4]
 
-Six things, each an open issue; [#13] indexes them.
+The draft has the Anchor send "a proof in the manner of \[DLEQ\]" in exchange one.
+`ihat-rs` sends none, and does not need to: `(T₁', T₂', r')` already constitutes
+one. `finalize` checks
 
-### Point compression — [#1]
+```
+Y'·r' = Z'·e'a' + T₁'
+G·r'  = X·e'a'  + T₂'
+```
 
-Both MoLE drafts now imply P-256 and **disagree on compression**:
+which together prove the Anchor applied a single `x` to both `Z' = x·Y'` and
+`X = x·G`. A separate proof would be redundant, and the earlier revision of this
+profile carried one — 64 wasted bytes per grant.
 
-| Document | Width | Encoding |
-|---|---|---|
-| `draft-jms-mole-protocols-00` §4.1 | `opaque Point[33]` | SEC1 compressed |
-| `draft-authors-mole-crypto` (PR #39) | `uncompressed bytes[65]` | SEC1 uncompressed |
-| `draft-schlesinger-cfrg-act-01` | 32 | ristretto255 |
+Note `{{DLEQ}}` in the draft resolves to `draft-irtf-cfrg-sigma-protocols`, not
+RFC 9497; §2.2.8 there is the DLEQ statement.
 
-This profile uses **compressed**, matching the protocols draft, because that is the
-width the rest of this crate already implements and `ihat::Challenge` already
-parses. One of the two MoLE drafts needs to change.
+### The Pedersen generator is per-context — [#5]
 
-Also worth noting: the crypto draft's only statement about which group to use is
-"`{{ARCH}}` currently instantiates this protocol with P-256" — and the architecture
-draft contains **no group instantiation at all**. So P-256 is inferred from a
-forward reference to content that does not exist, corroborated by `Point[33]` and
-`bytes[65]` both being P-256 SEC1 widths. That inference is why this profile is on
-P-256, and it is not the same thing as the draft specifying it.
+Upstream PR #39 defines `H = Hash2Curve("IHAT second generator")`, one global
+generator. `ihat-rs` derives `H` from `endorsement_context`, which binds the context
+into `C` structurally. It is load-bearing: a Client and Anchor that disagree about
+the context derive different `H`, and the Pedersen check fails at finalize.
+`tests/exp_ihat_profile.rs::context_mismatch_fails_the_pedersen_check` asserts it.
 
-### Domain separation tags — [#2]
+### Points are compressed — [#1]
 
-RFC 9380 §3.1 requires a DST unique to the protocol. The crypto draft supplies
-none, even though PR #39 introduces two hash-to-curve *inputs*
-(`"IHAT second generator"`, `"IHAT unknown discrete logarithm point"`) — those are
-messages, not DSTs.
+PR #39 declares `uncompressed bytes[65]`. `ihat-rs` and protocols §4.1 both use
+33-byte compressed, so PR #39 contradicts the authors' own implementation. A
+compressed SEC1 P-256 point is exactly 33 bytes, so `opaque Point[33]` is the
+encoding rather than something to pad.
 
-This profile uses, following the convention of RFC 9380's own examples:
+### The OR proof is `O(n)` CDS — [#6]
 
-| Use | DST |
-|---|---|
-| `Y = Hash2Curve(m)` | `OR13_EXP_MOLE-V01-h2g-m-with-P256_XMD:SHA-256_SSWU_RO_` |
-| second generator | `OR13_EXP_MOLE-V01-h2g-gen2-with-P256_XMD:SHA-256_SSWU_RO_` |
-| endorsement challenge | `OR13_EXP_MOLE-V01-chal-endorsement-with-P256_XMD:SHA-256_SSWU_RO_` |
-| DLEQ challenge | `OR13_EXP_MOLE-V01-chal-dleq-with-P256_XMD:SHA-256_SSWU_RO_` |
-| OR-proof challenge | `OR13_EXP_MOLE-V01-chal-or-with-P256_XMD:SHA-256_SSWU_RO_` |
-| scalar sampling | `OR13_EXP_MOLE-V01-rand-with-P256_XMD:SHA-256_SSWU_RO_` |
+PR #39 specifies an `O(log n)` trapdoor commitment tree. `ihat-rs` uses one Schnorr
+transcript per accepted key. Again the code contradicts the open PR.
 
-Each names this repository, so it cannot squat a string the specification might
-want, and each names the suite, so changing the group necessarily changes the
-domain.
+`ihat-rs` is also explicitly **constant-time in the real branch index**, recovering
+the honest base by a `subtle` select across the whole accepted set so that no
+control flow or memory access depends on which Anchor issued. An earlier revision of
+this profile branched on the index — a timing and cache channel leaking precisely
+what issuer hiding exists to conceal. Now fixed, following `ihat-rs`'s structure.
 
-### `e = H(Y, Zhat, T1, T2, C)` sits outside the sigma framework — [#3], [#4]
+### `m` does not exist — [#7]
 
-PR #39 specifies that the DLEQ and OR proofs be "instantiated using the DLEQ proof
-of `{{DLEQ}}`, the appropriate group Codec for the group used, and SHAKE128 sponge
-in `{{FIAT}}`" — that is `draft-irtf-cfrg-sigma-protocols-02` and
-`draft-irtf-cfrg-fiat-shamir-02`, which together define a SHAKE128 duplex sponge
-and a concrete P-256 codec.
+The draft gives the Endorsement an `m` with `Y = Hash2Curve(m)` and never defines
+it, and PR #39 types it as a 32-byte `Scalar` — which cannot carry the
+`endorsement_context` protocols §4.1.3 requires verification to expose.
 
-That is a real specified mechanism and it is better than what this profile does.
-`exp_ihat` instead concatenates canonical SEC1 encodings in the draft's stated
-order and hashes with `hash_to_field`. Since every element is fixed-width and
-canonical, the concatenation is unambiguous — but it is not the specified
-construction.
+`ihat-rs` has no `m`. It carries `nf` and `endorsement_context` as two separate
+`VarBytes` fields and computes `Y = H₁(nf)`. An earlier revision of this profile
+invented `m = opaque<V>(ctx) || nf[32]` to work around a problem the reference
+implementation does not have.
 
-**Held deliberately.** Adopting it means implementing a Keccak duplex sponge and
-the sigma-protocol codec framework, against a PR that has not merged. Tracked
-rather than done.
+## The one irreconcilable difference — [#8]
 
-Note also that `e = H(...)` in Issuance Step Two is *not* covered by that framework
-even in PR #39 — it remains a bare hash over a tuple, the only such hash left in
-the design. Either it should move inside, or the draft should say why it differs.
+Protocols §4.1.3 requires:
 
-### `C'` is used before it is defined — [#5]
+> `Present` MUST bind `challenge_digest` into the proof transcript.
 
-Issuance Step One says only "It computes a commitment." PR #39 does not touch that
-sentence, so the reader still infers `C' = a'G + b'H` from Step Two's check. This
-profile assumes exactly that.
+> `Verify` MUST fail when given any other `challenge_digest`.
 
-The generator half of this issue is resolved: PR #39 defines `H` as
-`Hash2Curve("IHAT second generator")`, which is the same nothing-up-my-sleeve
-construction this crate had guessed, and the profile now uses that literal string.
+**`ihat-rs` has no `challenge_digest` anywhere** — not in a structure, not in a
+transcript, not in its API, whose verb is `show(&accepted, index, rng)` and whose
+verifier is `verify(&pp, &accepted)`. Its own docs note that a presentation "verifies
+every time".
 
-### The OR proof — [#6]
+So byte-compatibility with the reference implementation and compliance with the MoLE
+drafts are mutually exclusive. Rather than pick silently, the profile exposes
+`ChallengeBinding`:
 
-PR #39 replaces "we can use sigma stacking" with a full construction: one-of-two
-binding commitments with trapdoor equivocation, composed into a tree for one-of-N
-with `n = ceil(log2 N)` levels, plus `P = Hash2Curve("IHAT unknown discrete
-logarithm point")`.
+| Mode | Binds the digest | Interoperates with `ihat-rs` | Satisfies §4.1.3 |
+|---|---|---|---|
+| `IhatRsCompatible` | ❌ | ✅ | ❌ — presentations are replayable |
+| `MoleBound` (default) | ✅, into the OR transcript | ❌ | ✅ |
 
-This profile uses the textbook Cramer–Damgård–Schoenmakers OR proof — simulate
-every branch but the real one, share one challenge, send `(c_i, s_i)` per branch.
-Verification recomputes `R_i = s_i·X_i − c_i·Xhat` and checks `Σ c_i` against the
-transcript hash. Branch `i` corresponds to `keys[i]`, honouring §4.1.3's normative
-branch ordering.
-
-| | this profile | PR #39 |
-|---|---|---|
-| proof size | `2n` scalars, `O(n)` | opening plus one shared third message |
-| parameters | none | `n = O(log N)` points |
-| technique | simulate all-but-one, split challenge | trapdoor equivocation over a commitment tree |
-
-**Held deliberately**, for two reasons: the PR is unmerged, and it carries its own
-`TODO: consider more efficient, but harder to describe (and maybe more susceptible
-to side channel) constructions`. Implementing a construction its authors say they
-may replace is poor value.
-
-One question worth putting to upstream: the tree specifies that "the same
-randomness is used at each level". Reusing a single `s` across every level of a
-Pedersen commitment tree is stated without justification. It is clearly deliberate
-— equivocation has to recompute consistently — but it wants an explicit argument.
-Flagged as a question; no analysis claimed.
-
-### `m` — [#7]
-
-The crypto draft gives the Endorsement an `m` with `Y = Hash2Curve(m)`. The
-protocols draft §4.1.3 says verification "exposes `nf` and `endorsement_context`",
-neither of which the crypto draft mentions.
-
-PR #39 makes this a **contradiction rather than a silence**: its
-`EndorsementPresentation` types `m` as `Scalar`, which is `bytes[32]`. A single
-32-byte scalar cannot carry a variable-length `endorsement_context` *and* a
-nullifier, so §4.1.3 is unsatisfiable against that structure. It also looks like a
-plain typing error — `Hash2Curve` consumes octets, not a field element.
-
-This profile sets `m = opaque<V>(endorsement_context) || nf[32]`, with `nf` drawn
-at random during `Prepare`. Since `m` is revealed at presentation and verification
-must expose exactly those two fields, letting `m` *be* them is the least invention
-available, and it costs no blindness — the Anchor sees only `Y' = vY`.
-
-A consequence: `m` is fixed at issuance and carries the epoch, so an Endorsement is
-epoch-bound. That is consistent with `endorsement_context` naming the epoch and
-with `Moderator::redeem` checking epoch before nullifier freshness.
-
-### `challenge_digest` — [#8]
-
-§4.1.3 requires `Present` to bind `challenge_digest` into the proof transcript and
-`Verify` to fail on any other digest. In the crypto draft it appears **nowhere**:
-not in `EndorsementPresentation`, not in `e = H(Y, Zhat, T1, T2, C)`, not in the OR
-challenge `H(params, Xi, C)`, not in the verification procedure. Both MUSTs are
-unsatisfiable as specified, which would make presentations replayable across
-challenges.
-
-This profile commits the digest in the OR-proof transcript. That is the only place
-it can go: the partial endorsement `(e, a, b, r)` is fixed at issuance, and PR #39
-confirms the division — every field of its presentation except `proof` is
-issuance-time. Upstream needs to put it there.
+Both modes are tested, including that they do **not** cross-verify, which is the
+concrete shape of the contradiction. The OR transcript is the only place the digest
+can go: the partial endorsement `(e, a, b, r)` is fixed at issuance, and PR #39's
+own structure confirms that everything except the proof is issuance-time.
 
 ## A security property no draft states — [#9]
 
@@ -211,79 +173,102 @@ r'_1 = t' + e'_1 a' x
 r'_2 = t' + e'_2 a' x
 ```
 
-Subtracting gives `(e'_1 − e'_2) a' x`, which solves for `a'x` — and `a'` is sent
-to the Client in the clear in exchange two, which PR #39's `AnchorSecondMessage`
-confirms. The Anchor's long-term secret key falls out with one division.
+Subtracting gives `(e'_1 − e'_2) a' x`, which solves for `a'x` — and `a'` is sent to
+the Client in the clear in exchange two. The Anchor's long-term secret key falls out
+with one division.
 
 Two consequences:
 
 1. **Nonces must not be derived deterministically from the request.** This inverts
-   the usual advice (RFC 6979, Ed25519), which makes it a live footgun — a careful
-   implementer reaches for deterministic nonces by default. `IhatAnchor::sign`
-   takes `&self`, so the obvious workaround *is* the dangerous one. `ExpAnchor`
-   holds an RNG behind a `RefCell` instead.
-2. **Anchor state must be single-use.** `IhatAnchor::prove` consuming
-   `Self::State` by value enforces it at the type level.
+   the usual advice (RFC 6979, Ed25519), which makes it a live footgun.
+   `IhatAnchor::sign` takes `&self`, so the obvious workaround *is* the dangerous
+   one; `ExpAnchor` holds an RNG behind a `RefCell` instead.
+2. **Anchor state must be single-use.** `IhatAnchor::prove` consuming `Self::State`
+   by value enforces it at the type level.
 
-The protocols draft tells the *Client* "It MUST NOT retry with the same state" and
-says nothing to the Anchor. PR #39 adds a Security Considerations section covering
-only single-show unlinkability and a PQ public-key caveat — so there is now an
-obvious place to put this.
+The protocols draft tells only the *Client* "It MUST NOT retry with the same state".
+PR #39 adds a Security Considerations section covering only single-show
+unlinkability and a PQ public-key caveat, so there is now an obvious home for this.
 
-## What the tests establish, and what they do not
+## Validation
 
-`tests/exp_ihat_profile.rs` — fourteen tests:
+### Cross-verification against `ihat-rs`
+
+`interop/` is a detached package — separate because it needs a git dependency and
+Cargo cannot make dev-dependencies optional — pinned to a specific upstream
+revision. Four tests, run in `IhatRsCompatible` mode:
+
+- `ihat-rs` parses and accepts presentations `mole-exp` produced, for every issuer
+  in a four-Anchor set, and **re-encodes them to byte-identical output**
+- `mole-exp` parses and accepts presentations `ihat-rs` produced, recovering the
+  same nullifier and endorsement context
+- Anchor public keys round-trip between the two implementations in both directions
+- neither implementation accepts a substituted accepted set
+
+Since neither the drafts nor `ihat-rs` publish test vectors, this stands in for
+them — and it is stronger, because it exercises both roles rather than fixed byte
+strings.
+
+```
+cargo test --manifest-path interop/Cargo.toml
+```
+
+### Property tests
+
+`tests/exp_ihat_profile.rs` — 21 tests:
 
 - the full two-exchange grant, then a presentation a verifier accepts
-- blindness, asserted against the actual request bytes: neither the nullifier nor
-  the epoch appears in anything the Anchor receives, and the two request bodies
-  are exactly 33 and 32 bytes
-- issuer hiding across a three-Anchor set, with presentation size invariant to
-  which branch is real
+- **grant message widths** match `ihat-rs`'s wire format exactly: 33 + 2 + |ctx|,
+  4×33, 32, 3×32
+- **presentation layout** matches: separate `nf` and `endorsement_context`, a
+  declared OR-proof length that is a multiple of 97
+- **the four DSTs** are pinned verbatim, because a silent drift breaks everything
+  and nothing else would catch it
+- blindness, asserted against the actual request bytes: the nullifier appears in
+  neither request. The context *does* appear in the first, by design — the Anchor
+  needs it to derive `H`
+- issuer hiding across a three-Anchor set, size invariant to the real branch
+- both binding modes, including that they do not cross-verify
 - unlinkability: two grants share no field
-- challenge binding: a different digest fails
-- public verifiability: the verifier is constructed from nothing
-- Anchor keys are genuine SEC1 compressed P-256 points, both parities occurring
-- the identity is refused rather than truncated into a 33-byte lookalike
-- an Anchor outside the accepted set is rejected; so is substituting the set
+- a context mismatch fails the Pedersen check at finalize
+- an Anchor that used the wrong key, and a corrupted `Z'`, are both caught by the
+  DLEQ relations at finalize
+- Anchor keys are SEC1 compressed with both parities occurring
+- an identity key in the accepted set is refused
 - every single-byte flip in a presentation is detected
-- a corrupted DLEQ proof is caught by the Client
-- malformed and truncated input is rejected without panicking
+- malformed, truncated, and ragged input is rejected without panicking
 
-All fourteen passing means the algebra closes over P-256 and the profile is
-self-consistent.
+### What none of this establishes
 
-It does **not** mean the profile agrees with the eventual specification — no test
-vectors exist ([#10]) — and it is not cryptanalysis. The construction has no
-security proof and no public review, and it is still moving: PR #38 patched a "PQ
-tagging attack" and PR #39 is open. The two grant exchanges still have no
-correlation mechanism ([#11]); PR #39 now defines all four grant messages and none
-carries a session identifier, which forecloses that option by omission. In this
-profile correlation is implicit in the Rust call sequence, which is exactly what a
-network protocol cannot rely on.
+That the construction is sound. `ihat-rs` has not been audited, there is no security
+proof and no public cryptanalysis, upstream PR #38 patched a "PQ tagging attack",
+and PR #39 is open. Interoperability is agreement, not correctness — if the
+construction is flawed, both implementations are flawed identically.
+
+The two grant exchanges also still have no correlation mechanism ([#11]). PR #39
+now defines all four grant messages and none carries a session identifier, which
+forecloses that option by omission. In this profile correlation is implicit in the
+Rust call sequence — exactly what a network protocol cannot rely on.
 
 ## Building
 
 ```
 cargo test --features exp-ihat
 cargo build --no-default-features --features exp-ihat --target thumbv7em-none-eabi
+cargo test --manifest-path interop/Cargo.toml
 ```
 
-The profile is `no_std`-clean. It adds one dependency, `p256` with the `hash2curve`
-feature, held at the `0.13` line because `0.14` requires Rust 1.85 against this
-crate's 1.75 MSRV; `zeroize` is pinned in `Cargo.lock` for the same reason
-([#12]).
+`no_std`-clean. One dependency, `p256` with `hash2curve`, held at the `0.13` line
+because `0.14` requires Rust 1.85 against this crate's 1.75 MSRV; `zeroize` is
+pinned in `Cargo.lock` for the same reason ([#12]).
 
 [#1]: https://github.com/OR13/mole/issues/1
-[#2]: https://github.com/OR13/mole/issues/2
-[#3]: https://github.com/OR13/mole/issues/3
 [#4]: https://github.com/OR13/mole/issues/4
 [#5]: https://github.com/OR13/mole/issues/5
 [#6]: https://github.com/OR13/mole/issues/6
 [#7]: https://github.com/OR13/mole/issues/7
 [#8]: https://github.com/OR13/mole/issues/8
 [#9]: https://github.com/OR13/mole/issues/9
-[#10]: https://github.com/OR13/mole/issues/10
 [#11]: https://github.com/OR13/mole/issues/11
 [#12]: https://github.com/OR13/mole/issues/12
 [#13]: https://github.com/OR13/mole/issues/13

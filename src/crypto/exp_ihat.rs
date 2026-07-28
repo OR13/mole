@@ -1,87 +1,99 @@
-//! **EXPERIMENTAL AND NOT INTEROPERABLE.** The IHAT construction from the
-//! upstream `draft-authors-mole-crypto.md`, over P-256, with the parameters the
-//! draft still leaves open guessed by this crate.
+//! **EXPERIMENTAL.** IHAT over NIST P-256, aligned byte-for-byte with the
+//! reference implementation the MoLE authors publish.
 //!
 //! # What this is
 //!
-//! Unlike [`super::insecure_mock`], this is a real implementation of the real
-//! construction over a real curve. The blinding works, the endorsement is publicly
-//! verifiable, the Anchor never learns the nullifier, and issuer hiding is a
-//! genuine 1-of-n OR proof. The algebra is the draft's algebra.
+//! Unlike [`super::insecure_mock`], this is the real construction over a real
+//! curve: blinding works, the Anchor never learns the nullifier, issuer hiding is
+//! a genuine 1-of-n OR proof, and verification needs only public keys.
 //!
-//! # What it aligns with
+//! It follows
+//! [`ihat-rs`](https://github.com/Moderation-of-unLinkable-Endorsements/ihat-rs)
+//! — "Implementation of the endorsement issuance and redemption protocols", by
+//! Samuel Schlesinger, one of the MoLE draft authors — rather than the prose of
+//! `draft-authors-mole-crypto.md`. Where the two disagree, `ihat-rs` wins: it is
+//! executable and the draft is not, and interoperating with it is the only
+//! validation available, since neither publishes test vectors.
 //!
-//! The group is **P-256**, which is what the drafts point at, so the parts of this
-//! profile that used to be inventions are now the specification:
+//! Taken from `ihat-rs`, and therefore *not* guesses:
 //!
-//! * A point is SEC1 **compressed**, 33 bytes — exactly the `opaque Point[33]` of
-//!   `draft-jms-mole-protocols-00` §4.1. There is no padding or tagging.
-//! * Hash-to-curve is RFC 9380 `P256_XMD:SHA-256_SSWU_RO_`, which is what the
-//!   crypto draft's "RO based Hash2Curve function" resolves to over P-256 — and it
-//!   hashes with SHA-256, so the hash is the suite's, not a choice.
-//! * Scalars come from RFC 9380 `hash_to_field`, expanding to 48 bytes for P-256
-//!   before reduction, so the draft's `H` "whose output length is sufficiently
-//!   long" is satisfied by construction.
-//! * The Pedersen second generator is `Hash2Curve("IHAT second generator")`, the
-//!   literal definition added by upstream PR #39.
+//! | | |
+//! |---|---|
+//! | Group | NIST P-256 |
+//! | `Point` | SEC1 compressed, 33 bytes — the `opaque Point[33]` of protocols §4.1 |
+//! | `Scalar` | 32 bytes big-endian |
+//! | Hash-to-group | RFC 9380 `P256_XMD:SHA-256_SSWU_RO_` |
+//! | Hash-to-scalar | RFC 9380 `hash_to_field` |
+//! | Domain separation | `MOLE-IHAT-P256:<use>:v1`, four fixed tags |
+//! | `Y` | `H₁(nf)` — hash-to-group of the raw nullifier |
+//! | Pedersen generator | `H(endorsement_context)`, **context-bound** |
+//! | Issuance transcript | `e = H_FS(X̂, Y, Ẑ, T₁, T₂, C, endorsement_context)` |
+//! | OR proof | CDS 1-of-n, one `(t, c, s)` transcript per accepted key |
+//! | Wire framing | TLS presentation language, `VarBytes` = two-byte big-endian |
+//!
+//! # Where `ihat-rs` departs from the drafts
+//!
+//! These are the interesting parts, and this module follows `ihat-rs` on all of
+//! them:
+//!
+//! * **The issuance transcript binds more than the draft's.** The crypto draft says
+//!   `e = H(Y, Zhat, T1, T2, C)`. `ihat-rs` additionally binds `X̂` and
+//!   `endorsement_context`, commenting that this is "strengthened to bind the
+//!   *full* statement: the rerandomised key `X_hat` — so a proof cannot be
+//!   transported to a different `X_hat`". See [#4].
+//! * **There is no separate DLEQ proof.** The draft has the Anchor send "a proof in
+//!   the manner of \[DLEQ\]" in exchange one. `ihat-rs` sends none, because
+//!   `(T₁', T₂', r')` already is one: `finalize` checks `Y'·r' = Z'·e'a' + T₁'` and
+//!   `G·r' = X·e'a' + T₂'`, which together prove the Anchor used a single `x` for
+//!   both `Z' = x·Y'` and `X = x·G`. A separate proof would be redundant.
+//! * **The Pedersen generator is per-context, not fixed.** Upstream PR #39 defines
+//!   `H = Hash2Curve("IHAT second generator")`, one global generator. `ihat-rs`
+//!   derives `H` from `endorsement_context`, binding the context into `C`
+//!   structurally. It is load-bearing: a context mismatch makes the Client's
+//!   Pedersen check fail at finalize. See [#5].
+//! * **Points are compressed.** PR #39 declares `uncompressed bytes[65]`;
+//!   `ihat-rs` and protocols §4.1 both use 33-byte compressed. See [#1].
+//! * **The OR proof is `O(n)` CDS.** PR #39 specifies an `O(log n)` trapdoor
+//!   commitment tree. `ihat-rs` uses one Schnorr transcript per key. See [#6].
+//! * **`m` does not exist.** The draft's `m` is just the nullifier: `ihat-rs`
+//!   carries `nf` and `endorsement_context` as two separate fields and computes
+//!   `Y = H₁(nf)`. See [#7].
 //!
 //! # Why you still must not deploy it
 //!
-//! Six things remain guessed, because the crypto draft still does not supply them:
+//! `ihat-rs` says it of itself: "This code has not been audited." The construction
+//! has no security proof and no public cryptanalysis, and it is still moving —
+//! upstream PR #38 patched a "PQ tagging attack" and PR #39 is open.
 //!
-//! | What the drafts leave open | What this profile does | Issue |
-//! |---|---|---|
-//! | The two MoLE drafts disagree on point compression: `Point[33]` vs PR #39's `bytes[65]` | compressed, matching the protocols draft the rest of this crate implements | [#1] |
-//! | No domain separation tag, though RFC 9380 requires one | `OR13_EXP_MOLE-V01-…-with-P256_XMD:SHA-256_SSWU_RO_` | [#2] |
-//! | `e = H(Y, Zhat, T1, T2, C)` sits outside the `draft-irtf-cfrg-fiat-shamir` framework | `hash_to_field` under its own DST | [#3] |
-//! | Sigma transcripts should use the SHAKE128 sponge and group codec of `draft-irtf-cfrg-fiat-shamir` | canonical SEC1 concatenation, ordered as the draft writes it | [#4] |
-//! | `C'` is used before it is defined | assumed Pedersen `a'G + b'H` | [#5] |
-//! | PR #39 specifies a one-of-N trapdoor commitment tree at `O(log n)` | textbook CDS OR proof, `O(n)` | [#6] |
-//! | `m` is typed `Scalar`, which cannot carry `endorsement_context` | `m = opaque<V>(endorsement_context) \|\| nf[32]` | [#7] |
-//! | `challenge_digest` appears in no structure or challenge upstream | bound into the OR-proof transcript | [#8] |
+//! And one thing cannot be reconciled. Protocols §4.1.3 requires that "`Present`
+//! MUST bind `challenge_digest` into the proof transcript" and that "`Verify` MUST
+//! fail when given any other `challenge_digest`". **`ihat-rs` has no
+//! `challenge_digest` anywhere** — not in a structure, not in a transcript, not in
+//! its API. So byte-compatibility with the reference implementation and compliance
+//! with the MoLE drafts are mutually exclusive. [`ChallengeBinding`] makes that
+//! choice explicit rather than hiding it. See [#8].
 //!
-//! Two further gaps are tracked but not closeable here: there are no test vectors
-//! to validate against ([#10]) and the two grant exchanges still have no
-//! correlation mechanism ([#11]). [#13] indexes all of it.
+//! # A security property no draft states
 //!
-//! [#4] and [#6] are deliberate deviations from things PR #39 *does* specify, held
-//! because that PR is unmerged, carries its own `TODO` on the OR proof, and would
-//! pull in two further CFRG drafts. [#7] and [#8] are places where following the
-//! draft would produce something that cannot satisfy the protocols draft at all.
+//! The Anchor MUST draw `a'`, `b'`, `t'` freshly per session. If a Client induces
+//! reuse of `t'` and `a'` across two sessions, it obtains `r'_1 = t' + e'_1 a' x`
+//! and `r'_2 = t' + e'_2 a' x` for chosen `e'_1 != e'_2`; subtracting yields `a'x`,
+//! and `a'` is sent in the clear, so the Anchor's secret key falls out. This rules
+//! out deriving the nonces deterministically from the request, which is why
+//! [`ExpAnchor`] holds an RNG. See [#9].
 //!
 //! [#1]: https://github.com/OR13/mole/issues/1
-//! [#2]: https://github.com/OR13/mole/issues/2
-//! [#3]: https://github.com/OR13/mole/issues/3
 //! [#4]: https://github.com/OR13/mole/issues/4
 //! [#5]: https://github.com/OR13/mole/issues/5
 //! [#6]: https://github.com/OR13/mole/issues/6
 //! [#7]: https://github.com/OR13/mole/issues/7
 //! [#8]: https://github.com/OR13/mole/issues/8
 //! [#9]: https://github.com/OR13/mole/issues/9
-//! [#10]: https://github.com/OR13/mole/issues/10
-//! [#11]: https://github.com/OR13/mole/issues/11
-//! [#13]: https://github.com/OR13/mole/issues/13
-//!
-//! Beyond the guesses, the construction itself is still moving: upstream PR #38
-//! patched a "PQ tagging attack" and PR #39 ("Add more text to try to define
-//! proof") is open at the time of writing. It has had no public cryptanalysis and
-//! no security proof. `EXP-IHAT-PROFILE.md` records all of this in full.
-//!
-//! # A security property the draft does not state
-//!
-//! The Anchor MUST draw `a'`, `b'`, `t'` freshly per session and MUST NOT reuse
-//! them. If a Client can induce the Anchor to reuse `t'` and `a'` across two
-//! sessions, it obtains `r'_1 = t' + e'_1 a' x` and `r'_2 = t' + e'_2 a' x` for
-//! chosen `e'_1 != e'_2`; subtracting yields `a'x`, and `a'` is sent in the clear,
-//! so the Anchor's secret key `x` falls out. This rules out deriving the nonces
-//! deterministically from the request, which is why [`ExpAnchor`] holds an RNG.
-//! The draft says nothing about it — see [#9], which is worth reporting upstream.
 
-// This module's identifiers are the draft's identifiers. `x`, `G`, `k`, `a'`,
-// `b'`, `t'`, `T1'`, `T2'` are the names the construction is written in, and the
-// whole point of a reference implementation is that a reader can check it against
-// the document line by line. Renaming them to satisfy a similarity heuristic
-// would cost exactly the property that makes this code auditable.
+// This module's identifiers are the construction's identifiers. `x`, `G`, `k`,
+// `a'`, `b'`, `t'`, `T1'`, `T2'` are the names the protocol is written in, in both
+// the draft and `ihat-rs`, and the point of a reference implementation is that a
+// reader can check it against those line by line.
 #![allow(
     clippy::many_single_char_names,
     clippy::similar_names,
@@ -92,152 +104,281 @@ use core::cell::RefCell;
 
 use alloc::vec::Vec;
 
-use p256::elliptic_curve::hash2curve::{ExpandMsgXmd, GroupDigest};
-use p256::elliptic_curve::sec1::{FromEncodedPoint, ToEncodedPoint};
+use p256::elliptic_curve::group::{Group, GroupEncoding};
+use p256::elliptic_curve::hash2curve::{hash_to_field, ExpandMsgXmd, GroupDigest};
+use p256::elliptic_curve::subtle::{Choice, ConditionallySelectable, ConstantTimeEq};
 use p256::elliptic_curve::{Field, PrimeField};
-use p256::{EncodedPoint, NistP256, ProjectivePoint, Scalar};
+use p256::{NistP256, ProjectivePoint, Scalar};
 use sha2::Sha256;
 
 use crate::binding::ChallengeDigest;
-use crate::codec::{encode_varint, write_opaque_v, Reader};
 use crate::crypto::{IhatAnchor, IhatClient, IhatVerifier, RandomSource, VerifiedEndorsement};
 use crate::endorsement::Point;
 use crate::error::{Error, Result};
 
-/// The base domain separation string for this profile.
-///
-/// Chosen by this crate. The drafts specify no DST, and RFC 9380 requires one to
-/// be protocol-unique — so this value deliberately names the implementation
-/// rather than MoLE, because it is not MoLE's.
-pub const DST_BASE: &[u8] = b"OR13_EXP_MOLE";
+// ---------------------------------------------------------------------------
+// Domain separation — verbatim from `ihat-rs`
+// ---------------------------------------------------------------------------
 
-/// The RFC 9380 suite this profile uses, named in every DST.
-///
-/// The crypto draft asks for "the RO based Hash2Curve function" over a group the
-/// architecture draft is supposed to fix as P-256. That combination is exactly
-/// this suite, and it hashes with SHA-256.
-pub const SUITE_ID: &[u8] = b"P256_XMD:SHA-256_SSWU_RO_";
+/// `H₁`, hash-to-group applied to the nullifier.
+pub const DST_H1: &[u8] = b"MOLE-IHAT-P256:H1-nullifier-to-group:v1";
+/// The issuance Fiat–Shamir challenge.
+pub const DST_FS: &[u8] = b"MOLE-IHAT-P256:fiat-shamir-getend:v1";
+/// The context-bound Pedersen generator `H`.
+pub const DST_PEDERSEN: &[u8] = b"MOLE-IHAT-P256:pedersen-generator-H:v1";
+/// The redemption OR-proof challenge.
+pub const DST_OR: &[u8] = b"MOLE-IHAT-P256:fiat-shamir-or-proof:v1";
 
-// Per RFC 9380 Section 3.1 a DST is unique to the protocol *and* names the suite,
-// so that changing the group forces a different domain. These follow the
-// convention of that section's examples.
-const DST_H2G_M: &[u8] = b"OR13_EXP_MOLE-V01-h2g-m-with-P256_XMD:SHA-256_SSWU_RO_";
-const DST_H2G_GEN2: &[u8] = b"OR13_EXP_MOLE-V01-h2g-gen2-with-P256_XMD:SHA-256_SSWU_RO_";
-const DST_CHAL_ENDORSEMENT: &[u8] =
-    b"OR13_EXP_MOLE-V01-chal-endorsement-with-P256_XMD:SHA-256_SSWU_RO_";
-const DST_CHAL_DLEQ: &[u8] = b"OR13_EXP_MOLE-V01-chal-dleq-with-P256_XMD:SHA-256_SSWU_RO_";
-const DST_CHAL_OR: &[u8] = b"OR13_EXP_MOLE-V01-chal-or-with-P256_XMD:SHA-256_SSWU_RO_";
+/// Scalar sampling. Local to this crate — it never appears on the wire, so it has
+/// no bearing on interoperability, and it deliberately does not claim the
+/// `MOLE-IHAT` prefix.
 const DST_RANDOM: &[u8] = b"OR13_EXP_MOLE-V01-rand-with-P256_XMD:SHA-256_SSWU_RO_";
 
-/// Compressed SEC1 encoding width for P-256 — and exactly the `Point[33]` the
-/// protocols draft specifies.
+/// SEC1 compressed width for P-256, and the `Point[33]` of protocols §4.1.
 const POINT_LEN: usize = 33;
+/// Big-endian scalar width for P-256.
+const SCALAR_LEN: usize = 32;
+/// One OR-proof branch: `t`, then `c`, then `s`.
+const TRANSCRIPT_LEN: usize = POINT_LEN + SCALAR_LEN + SCALAR_LEN;
+
+/// Whether `challenge_digest` is bound into the redemption transcript.
+///
+/// The MoLE drafts and the reference implementation disagree irreconcilably, so
+/// this is a choice the caller makes rather than one this crate can make for them.
+/// See the module docs and [issue #8](https://github.com/OR13/mole/issues/8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChallengeBinding {
+    /// Byte-compatible with `ihat-rs`: the digest is **not** bound.
+    ///
+    /// Presentations produced this way are the reference implementation's, which is
+    /// what makes differential testing possible. It does **not** satisfy protocols
+    /// §4.1.3, and a presentation is replayable against any challenge.
+    IhatRsCompatible,
+    /// Binds `challenge_digest` into the OR-proof transcript.
+    ///
+    /// Satisfies §4.1.3's two MUSTs. Not byte-compatible with `ihat-rs`, which has
+    /// no such field, so presentations will not cross-verify.
+    MoleBound,
+}
 
 // ---------------------------------------------------------------------------
 // Hashing
 // ---------------------------------------------------------------------------
 
-/// Hashes to the group, using the RFC 9380 `P256_XMD:SHA-256_SSWU_RO_` suite.
-///
-/// This is the suite the crypto draft's "RO based Hash2Curve function" names once
-/// the group is P-256, so `expand_message_xmd` with SHA-256 is the specified
-/// expansion rather than a choice of this crate's.
-fn hash_to_group(msg: &[&[u8]], dst: &[u8]) -> Result<ProjectivePoint> {
-    NistP256::hash_from_bytes::<ExpandMsgXmd<Sha256>>(msg, &[dst])
+fn hash_to_group(dst: &[u8], msg: &[u8]) -> Result<ProjectivePoint> {
+    NistP256::hash_from_bytes::<ExpandMsgXmd<Sha256>>(&[msg], &[dst])
         .map_err(|_| Error::InvalidGroupElement)
 }
 
-/// Hashes to a scalar via RFC 9380 `hash_to_field`.
-///
-/// For P-256 that expands to 48 bytes per element before reduction, which is what
-/// keeps the result unbiased with respect to the group order. The draft's `H`
-/// "whose output length is sufficiently long" is satisfied by construction here
-/// rather than by this crate picking a width.
-fn hash_to_scalar(msg: &[&[u8]], dst: &[u8]) -> Result<Scalar> {
-    NistP256::hash_to_scalar::<ExpandMsgXmd<Sha256>>(msg, &[dst])
-        .map_err(|_| Error::InvalidGroupElement)
+fn hash_to_scalar(dst: &[u8], msgs: &[&[u8]]) -> Result<Scalar> {
+    let mut out = [Scalar::default()];
+    hash_to_field::<ExpandMsgXmd<Sha256>, Scalar>(msgs, &[dst], &mut out)
+        .map_err(|_| Error::InvalidGroupElement)?;
+    Ok(out[0])
 }
 
-/// The Pedersen commitment's second generator.
+/// `Y = H₁(nf)`.
+fn hash_nullifier(nf: &[u8]) -> Result<ProjectivePoint> {
+    hash_to_group(DST_H1, nf)
+}
+
+/// The Pedersen generator for one endorsement context.
 ///
-/// Upstream PR #39 defines this: "G is the generator of the group. H is
-/// `Hash2Curve("IHAT second generator")`." The message below is that literal
-/// string, so this matches the draft. The DST is still this crate's, because the
-/// draft supplies none.
-fn pedersen_h() -> Result<ProjectivePoint> {
-    hash_to_group(&[b"IHAT second generator"], DST_H2G_GEN2)
+/// Derived from the context rather than fixed, so the context is bound into `C`
+/// structurally: a Client and Anchor that disagree about it derive different `H`
+/// and the Pedersen check fails at finalize.
+fn pedersen_generator(endorsement_context: &[u8]) -> Result<ProjectivePoint> {
+    hash_to_group(DST_PEDERSEN, endorsement_context)
+}
+
+/// `ihat-rs`'s transcript length prefix: `u64` little-endian.
+///
+/// Note this is little-endian while the *wire* framing is big-endian. That is the
+/// reference implementation's convention, and matching it exactly is the point.
+#[allow(clippy::cast_possible_truncation)]
+fn len_prefix(n: usize) -> [u8; 8] {
+    (n as u64).to_le_bytes()
+}
+
+/// `e = H_FS(X̂, Y, Ẑ, T₁, T₂, C, endorsement_context)`.
+///
+/// Six fixed-width points in order, then the length-prefixed context. This binds
+/// strictly more than the crypto draft's `H(Y, Zhat, T1, T2, C)` — see the module
+/// docs.
+fn fiat_shamir(
+    x_hat: &ProjectivePoint,
+    y: &ProjectivePoint,
+    z_hat: &ProjectivePoint,
+    t1: &ProjectivePoint,
+    t2: &ProjectivePoint,
+    c: &ProjectivePoint,
+    endorsement_context: &[u8],
+) -> Result<Scalar> {
+    let pts = [
+        compress(x_hat),
+        compress(y),
+        compress(z_hat),
+        compress(t1),
+        compress(t2),
+        compress(c),
+    ];
+    let ctx_len = len_prefix(endorsement_context.len());
+    let mut refs: Vec<&[u8]> = pts.iter().map(<[u8; POINT_LEN]>::as_slice).collect();
+    refs.push(&ctx_len);
+    refs.push(endorsement_context);
+    hash_to_scalar(DST_FS, &refs)
+}
+
+/// The OR-proof challenge, over the accepted set, `X̂`, and the commitments.
+///
+/// Every variable-count group is length-prefixed, so the transcript is injective
+/// for any shape. Under [`ChallengeBinding::MoleBound`] the `challenge_digest` is
+/// appended, which is precisely where this diverges from `ihat-rs`.
+fn fiat_shamir_or(
+    accepted: &[ProjectivePoint],
+    x_hat: &ProjectivePoint,
+    commitments: &[ProjectivePoint],
+    binding: ChallengeBinding,
+    challenge_digest: &ChallengeDigest,
+) -> Result<Scalar> {
+    let n_acc = len_prefix(accepted.len());
+    let n_com = len_prefix(commitments.len());
+    let acc: Vec<[u8; POINT_LEN]> = accepted.iter().map(compress).collect();
+    let com: Vec<[u8; POINT_LEN]> = commitments.iter().map(compress).collect();
+    let xh = compress(x_hat);
+
+    let mut refs: Vec<&[u8]> = Vec::with_capacity(acc.len() + com.len() + 4);
+    refs.push(&n_acc);
+    refs.extend(acc.iter().map(<[u8; POINT_LEN]>::as_slice));
+    refs.push(&xh);
+    refs.push(&n_com);
+    refs.extend(com.iter().map(<[u8; POINT_LEN]>::as_slice));
+    if binding == ChallengeBinding::MoleBound {
+        refs.push(challenge_digest.as_bytes());
+    }
+    hash_to_scalar(DST_OR, &refs)
 }
 
 // ---------------------------------------------------------------------------
 // Encoding
 // ---------------------------------------------------------------------------
 
-/// Encodes a point as SEC1 compressed, filling the drafts' `Point[33]` exactly.
+fn compress(p: &ProjectivePoint) -> [u8; POINT_LEN] {
+    let mut out = [0u8; POINT_LEN];
+    let repr = p.to_bytes();
+    let bytes: &[u8] = repr.as_ref();
+    out.copy_from_slice(bytes);
+    out
+}
+
+fn decode_point_bytes(b: &[u8; POINT_LEN]) -> Result<ProjectivePoint> {
+    let repr = p256::CompressedPoint::from(*b);
+    Option::<ProjectivePoint>::from(ProjectivePoint::from_bytes(&repr))
+        .ok_or(Error::InvalidGroupElement)
+}
+
+fn decode_scalar_bytes(b: [u8; SCALAR_LEN]) -> Result<Scalar> {
+    Option::<Scalar>::from(Scalar::from_repr(b.into())).ok_or(Error::InvalidGroupElement)
+}
+
+fn scalar_bytes(s: &Scalar) -> [u8; SCALAR_LEN] {
+    s.to_bytes().into()
+}
+
+/// A minimal cursor.
 ///
-/// The identity has no 33-byte SEC1 encoding — SEC1 writes it as a single zero
-/// octet — so it is rejected rather than silently truncated. No honest step of the
-/// protocol produces it.
-fn encode_point(p: &ProjectivePoint) -> Result<Point> {
-    if p == &ProjectivePoint::IDENTITY {
-        return Err(Error::InvalidGroupElement);
+/// This module cannot use [`crate::codec::Reader`]'s `<V>` vectors: `ihat-rs`
+/// frames variable-length fields with a two-byte big-endian length, not a MoLE
+/// varint, and byte compatibility is the whole point. The inner encoding of an
+/// endorsement presentation is `[CRYPTO]`'s business, not the transport draft's.
+struct Cursor<'a> {
+    buf: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> Cursor<'a> {
+    const fn new(buf: &'a [u8]) -> Self {
+        Self { buf, pos: 0 }
     }
-    let encoded = p.to_affine().to_encoded_point(true);
-    let bytes: [u8; POINT_LEN] = encoded
-        .as_bytes()
-        .try_into()
-        .map_err(|_| Error::InvalidGroupElement)?;
-    Ok(Point(bytes))
-}
 
-/// Decodes SEC1 compressed bytes, rejecting off-curve points and the identity.
-fn decode_point(p: &Point) -> Result<ProjectivePoint> {
-    let encoded = EncodedPoint::from_bytes(p.0).map_err(|_| Error::InvalidGroupElement)?;
-    let point = Option::<ProjectivePoint>::from(ProjectivePoint::from_encoded_point(&encoded))
-        .ok_or(Error::InvalidGroupElement)?;
-    if point == ProjectivePoint::IDENTITY {
-        return Err(Error::InvalidGroupElement);
+    fn remaining(&self) -> usize {
+        self.buf.len() - self.pos
     }
-    Ok(point)
+
+    fn take(&mut self, n: usize) -> Result<&'a [u8]> {
+        if self.remaining() < n {
+            return Err(Error::UnexpectedEof {
+                needed: n,
+                available: self.remaining(),
+            });
+        }
+        let out = &self.buf[self.pos..self.pos + n];
+        self.pos += n;
+        Ok(out)
+    }
+
+    fn point(&mut self) -> Result<ProjectivePoint> {
+        let b: [u8; POINT_LEN] = self
+            .take(POINT_LEN)?
+            .try_into()
+            .map_err(|_| Error::InvalidGroupElement)?;
+        decode_point_bytes(&b)
+    }
+
+    fn scalar(&mut self) -> Result<Scalar> {
+        let b: [u8; SCALAR_LEN] = self
+            .take(SCALAR_LEN)?
+            .try_into()
+            .map_err(|_| Error::InvalidGroupElement)?;
+        decode_scalar_bytes(b)
+    }
+
+    /// `VarBytes<0..2^16-1>` — two-byte big-endian length, then that many bytes.
+    fn var_bytes(&mut self) -> Result<&'a [u8]> {
+        let b = self.take(2)?;
+        let n = usize::from(u16::from_be_bytes([b[0], b[1]]));
+        self.take(n)
+    }
+
+    fn expect_end(&self) -> Result<()> {
+        if self.remaining() == 0 {
+            Ok(())
+        } else {
+            Err(Error::TrailingBytes(self.remaining()))
+        }
+    }
 }
 
-fn read_point(r: &mut Reader<'_>) -> Result<ProjectivePoint> {
-    decode_point(&Point(r.array::<POINT_LEN>()?))
+fn put_point(p: &ProjectivePoint, out: &mut Vec<u8>) {
+    out.extend_from_slice(&compress(p));
 }
 
-fn write_point(p: &ProjectivePoint, out: &mut Vec<u8>) -> Result<()> {
-    out.extend_from_slice(&encode_point(p)?.0);
+fn put_scalar(s: &Scalar, out: &mut Vec<u8>) {
+    out.extend_from_slice(&scalar_bytes(s));
+}
+
+fn put_u16_len(n: usize, field: &'static str, out: &mut Vec<u8>) -> Result<()> {
+    let n = u16::try_from(n).map_err(|_| Error::FieldTooLong {
+        field,
+        len: n,
+        max: usize::from(u16::MAX),
+    })?;
+    out.extend_from_slice(&n.to_be_bytes());
     Ok(())
 }
 
-/// A point's transcript bytes: the same canonical SEC1 encoding used on the wire.
-fn point_bytes(p: &ProjectivePoint) -> Result<[u8; POINT_LEN]> {
-    Ok(encode_point(p)?.0)
+fn put_var_bytes(b: &[u8], field: &'static str, out: &mut Vec<u8>) -> Result<()> {
+    put_u16_len(b.len(), field, out)?;
+    out.extend_from_slice(b);
+    Ok(())
 }
 
-/// Reads a scalar, rejecting non-canonical encodings (values >= the group order).
-fn read_scalar(r: &mut Reader<'_>) -> Result<Scalar> {
-    let bytes: [u8; 32] = r.array::<32>()?;
-    Option::<Scalar>::from(Scalar::from_repr(bytes.into())).ok_or(Error::InvalidGroupElement)
-}
-
-fn write_scalar(s: &Scalar, out: &mut Vec<u8>) {
-    let bytes: [u8; 32] = s.to_bytes().into();
-    out.extend_from_slice(&bytes);
-}
-
-/// Draws a uniform scalar.
-///
-/// Routing raw randomness through `hash_to_field` rather than reducing it directly
-/// keeps the result unbiased with respect to the P-256 group order, which a bare
-/// 32-byte reduction would not be.
 fn random_scalar<R: RandomSource>(rng: &mut R) -> Result<Scalar> {
     let mut b = [0u8; 32];
     rng.fill_bytes(&mut b);
-    hash_to_scalar(&[&b], DST_RANDOM)
+    hash_to_scalar(DST_RANDOM, &[&b])
 }
 
-/// Draws a scalar that is invertible. Retries a bounded number of times so a
-/// pathological [`RandomSource`] cannot spin forever.
 fn random_nonzero_scalar<R: RandomSource>(rng: &mut R) -> Result<Scalar> {
     for _ in 0..8 {
         let s = random_scalar(rng)?;
@@ -248,217 +389,122 @@ fn random_nonzero_scalar<R: RandomSource>(rng: &mut R) -> Result<Scalar> {
     Err(Error::VerificationFailed)
 }
 
-/// Inverts a scalar, failing rather than silently yielding zero.
 fn invert(s: &Scalar) -> Result<Scalar> {
     Option::<Scalar>::from(s.invert()).ok_or(Error::VerificationFailed)
 }
 
-/// Sums scalars without relying on an `Iterator::sum` impl.
-fn scalar_sum(items: impl Iterator<Item = Scalar>) -> Scalar {
-    items.fold(Scalar::ZERO, |acc, s| acc + s)
+fn decode_keys(keys: &[Point]) -> Result<Vec<ProjectivePoint>> {
+    keys.iter().map(|k| decode_point_bytes(&k.0)).collect()
 }
 
 // ---------------------------------------------------------------------------
-// `m` (see #7)
+// OR proof
 // ---------------------------------------------------------------------------
 
-/// Builds `m` so that verification can expose exactly what Section 4.1.3 says it
-/// exposes.
+/// One CDS branch: commitment `t`, sub-challenge `c`, response `s`.
+#[derive(Clone, Copy, Debug)]
+struct Branch {
+    t: ProjectivePoint,
+    c: Scalar,
+    s: Scalar,
+}
+
+/// Builds the 1-of-n OR proof of `∃j: X̂ = γ·X_j`.
 ///
-/// The crypto draft gives the Endorsement an `m` with `Y = Hash2Curve(m)` and
-/// never defines it. Section 4.1.3 of the protocols draft says verification
-/// "exposes `nf` and `endorsement_context`". Since `m` is revealed at
-/// presentation, the least-invention option is to let `m` *be* those two fields,
-/// so no separate derivation is needed. The Anchor never sees `m` — it receives
-/// only `Y' = vY` — so this does not cost blindness.
-fn encode_m(endorsement_context: &[u8], nullifier: &[u8; 32]) -> Vec<u8> {
-    let mut m = Vec::new();
-    write_opaque_v(endorsement_context, &mut m);
-    m.extend_from_slice(nullifier);
-    m
-}
-
-fn decode_m(m: &[u8]) -> Result<(Vec<u8>, [u8; 32])> {
-    let mut r = Reader::new(m);
-    let context = r.opaque_v_vec()?;
-    let nullifier = r.array::<32>()?;
-    r.expect_end()?;
-    Ok((context, nullifier))
-}
-
-// ---------------------------------------------------------------------------
-// DLEQ (Section "Issuance Step One")
-// ---------------------------------------------------------------------------
-
-/// Proves `log_G(X) == log_Yprime(Zprime)`, as the draft's reference to DLEQ
-/// requires of the Anchor in exchange one.
-fn dleq_prove<R: RandomSource>(
-    rng: &mut R,
-    x: &Scalar,
-    y_prime: &ProjectivePoint,
-    x_pub: &ProjectivePoint,
-    z_prime: &ProjectivePoint,
-) -> Result<(Scalar, Scalar)> {
-    let g = ProjectivePoint::GENERATOR;
-    let k = random_scalar(rng)?;
-    let a = g * k;
-    let b = *y_prime * k;
-    let c = dleq_challenge(y_prime, x_pub, z_prime, &a, &b)?;
-    Ok((c, k + c * x))
-}
-
-fn dleq_challenge(
-    y_prime: &ProjectivePoint,
-    x_pub: &ProjectivePoint,
-    z_prime: &ProjectivePoint,
-    a: &ProjectivePoint,
-    b: &ProjectivePoint,
-) -> Result<Scalar> {
-    let g = ProjectivePoint::GENERATOR;
-    // Every element is a canonical fixed-width SEC1 compressed encoding, so
-    // ordered concatenation is unambiguous without length prefixes.
-    hash_to_scalar(
-        &[
-            &point_bytes(&g)?,
-            &point_bytes(y_prime)?,
-            &point_bytes(x_pub)?,
-            &point_bytes(z_prime)?,
-            &point_bytes(a)?,
-            &point_bytes(b)?,
-        ],
-        DST_CHAL_DLEQ,
-    )
-}
-
-fn dleq_verify(
-    y_prime: &ProjectivePoint,
-    x_pub: &ProjectivePoint,
-    z_prime: &ProjectivePoint,
-    c: &Scalar,
-    s: &Scalar,
-) -> Result<()> {
-    let g = ProjectivePoint::GENERATOR;
-    let a = g * s - *x_pub * c;
-    let b = *y_prime * s - *z_prime * c;
-    if dleq_challenge(y_prime, x_pub, z_prime, &a, &b)? == *c {
-        Ok(())
-    } else {
-        Err(Error::VerificationFailed)
-    }
-}
-
-// ---------------------------------------------------------------------------
-// OR proof (see #6, #8)
-// ---------------------------------------------------------------------------
-
-/// Challenge for the 1-of-n OR proof.
-///
-/// `challenge_digest` enters here, and only here. The endorsement proof
-/// `(e, a, b, r)` is fixed at issuance and so cannot bind a per-presentation
-/// value; the OR proof is computed at presentation time, which makes it the only
-/// place Section 4.1.3's "`Present` MUST bind `challenge_digest` into the proof
-/// transcript" can be satisfied. Upstream PR #39 confirms that division — every
-/// other field of its `EndorsementPresentation` is issuance-time — and omits the
-/// digest entirely. See #8.
-///
-/// `n` is committed as a `uint16` so that proofs over different accepted sets
-/// cannot collide.
-fn or_challenge(
-    x_hat: &ProjectivePoint,
-    keys: &[ProjectivePoint],
-    commitments: &[ProjectivePoint],
-    challenge_digest: &ChallengeDigest,
-) -> Result<Scalar> {
-    let mut transcript = Vec::new();
-    transcript.extend_from_slice(&point_bytes(x_hat)?);
-    transcript.extend_from_slice(
-        &u16::try_from(keys.len())
-            .map_err(|_| Error::VerificationFailed)?
-            .to_be_bytes(),
-    );
-    for k in keys {
-        transcript.extend_from_slice(&point_bytes(k)?);
-    }
-    for r in commitments {
-        transcript.extend_from_slice(&point_bytes(r)?);
-    }
-    transcript.extend_from_slice(challenge_digest.as_bytes());
-    hash_to_scalar(&[&transcript], DST_CHAL_OR)
-}
-
-/// A textbook Cramer–Damgård–Schoenmakers OR proof of `∃i, γ: Xhat = γ·X_i`.
-///
-/// The draft says "This is a standard OR sigma proof, and we can use sigma
-/// stacking to compact the proof" and specifies neither. This is the standard
-/// construction without the stacking optimisation, so the proof is `O(n)` in the
-/// size of the accepted Anchor set rather than compacted.
+/// **Constant-time in `real_index`.** No control flow or indexing depends on it:
+/// the real base is recovered by a `subtle` select across the whole accepted set,
+/// every branch computes a simulated commitment, and the honest one is selected in.
+/// A version that branched on the index — as an earlier revision of this module
+/// did — leaks through timing and cache behaviour exactly the thing issuer hiding
+/// exists to conceal.
 fn or_prove<R: RandomSource>(
     rng: &mut R,
-    gamma: &Scalar,
+    accepted: &[ProjectivePoint],
     x_hat: &ProjectivePoint,
-    keys: &[ProjectivePoint],
     real_index: usize,
+    witness: &Scalar,
+    binding: ChallengeBinding,
     challenge_digest: &ChallengeDigest,
-) -> Result<Vec<u8>> {
-    let n = keys.len();
-    let mut challenges = alloc::vec![Scalar::ZERO; n];
-    let mut responses = alloc::vec![Scalar::ZERO; n];
-    let mut commitments = alloc::vec![ProjectivePoint::IDENTITY; n];
-
-    // Simulate every branch but the real one.
-    for i in 0..n {
-        if i == real_index {
-            continue;
-        }
-        challenges[i] = random_scalar(rng)?;
-        responses[i] = random_scalar(rng)?;
-        commitments[i] = keys[i] * responses[i] - *x_hat * challenges[i];
+) -> Result<Vec<Branch>> {
+    let n = accepted.len();
+    if n == 0 || real_index >= n {
+        return Err(Error::UnknownAnchorKey);
     }
 
-    // Commit honestly on the real branch.
+    let mut c_dec = Vec::with_capacity(n);
+    let mut s_dec = Vec::with_capacity(n);
+    for _ in 0..n {
+        c_dec.push(random_scalar(rng)?);
+        s_dec.push(random_scalar(rng)?);
+    }
     let k = random_scalar(rng)?;
-    commitments[real_index] = keys[real_index] * k;
 
-    let c = or_challenge(x_hat, keys, &commitments, challenge_digest)?;
-    let simulated_sum = scalar_sum(
-        challenges
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| *i != real_index)
-            .map(|(_, s)| *s),
-    );
-    challenges[real_index] = c - simulated_sum;
-    responses[real_index] = k + challenges[real_index] * gamma;
+    let real = u64::try_from(real_index).map_err(|_| Error::UnknownAnchorKey)?;
+    let is_real: Vec<Choice> = (0..n)
+        .map(|l| u64::try_from(l).unwrap_or(u64::MAX).ct_eq(&real))
+        .collect();
 
-    let mut out = Vec::new();
-    encode_varint(n as u64, &mut out)?;
-    for i in 0..n {
-        write_scalar(&challenges[i], &mut out);
-        write_scalar(&responses[i], &mut out);
+    // Recover the real base and its decoy challenge without indexing by the
+    // secret, totalling the decoy challenges in the same pass.
+    let mut b_real = ProjectivePoint::IDENTITY;
+    let mut total = Scalar::ZERO;
+    let mut c_dec_real = Scalar::ZERO;
+    for l in 0..n {
+        b_real = ProjectivePoint::conditional_select(&b_real, &accepted[l], is_real[l]);
+        total += c_dec[l];
+        c_dec_real = Scalar::conditional_select(&c_dec_real, &c_dec[l], is_real[l]);
     }
-    Ok(out)
+    let honest_t = b_real * k;
+
+    let commitments: Vec<ProjectivePoint> = (0..n)
+        .map(|l| {
+            let simulated = accepted[l] * s_dec[l] - *x_hat * c_dec[l];
+            ProjectivePoint::conditional_select(&simulated, &honest_t, is_real[l])
+        })
+        .collect();
+
+    let c = fiat_shamir_or(accepted, x_hat, &commitments, binding, challenge_digest)?;
+    // c_real = c − Σ_{l != real} c_dec[l]
+    let c_real = c - (total - c_dec_real);
+    let s_real = k + c_real * witness;
+
+    Ok((0..n)
+        .map(|l| Branch {
+            t: commitments[l],
+            c: Scalar::conditional_select(&c_dec[l], &c_real, is_real[l]),
+            s: Scalar::conditional_select(&s_dec[l], &s_real, is_real[l]),
+        })
+        .collect())
 }
 
+/// Checks every branch equation and that the sub-challenges sum to the transcript
+/// challenge.
 fn or_verify(
-    r: &mut Reader<'_>,
+    branches: &[Branch],
+    accepted: &[ProjectivePoint],
     x_hat: &ProjectivePoint,
-    keys: &[ProjectivePoint],
+    binding: ChallengeBinding,
     challenge_digest: &ChallengeDigest,
 ) -> Result<()> {
-    let n = usize::try_from(r.varint()?).map_err(|_| Error::VerificationFailed)?;
-    if n != keys.len() {
+    if branches.len() != accepted.len() || accepted.is_empty() {
         return Err(Error::VerificationFailed);
     }
-    let mut challenges = Vec::with_capacity(n);
-    let mut commitments = Vec::with_capacity(n);
-    for key in keys {
-        let c_i = read_scalar(r)?;
-        let s_i = read_scalar(r)?;
-        commitments.push(*key * s_i - *x_hat * c_i);
-        challenges.push(c_i);
+    if bool::from(x_hat.is_identity()) || accepted.iter().any(|b| bool::from(b.is_identity())) {
+        return Err(Error::VerificationFailed);
     }
-    let expected = or_challenge(x_hat, keys, &commitments, challenge_digest)?;
-    let sum = scalar_sum(challenges.iter().copied());
+
+    // Each branch: s·B == t + c·X̂.
+    for (b, branch) in accepted.iter().zip(branches) {
+        if *b * branch.s != branch.t + *x_hat * branch.c {
+            return Err(Error::VerificationFailed);
+        }
+    }
+
+    let commitments: Vec<ProjectivePoint> = branches.iter().map(|t| t.t).collect();
+    let expected = fiat_shamir_or(accepted, x_hat, &commitments, binding, challenge_digest)?;
+    let sum = branches
+        .iter()
+        .fold(Scalar::ZERO, |acc, branch| acc + branch.c);
     if sum == expected {
         Ok(())
     } else {
@@ -470,11 +516,11 @@ fn or_verify(
 // Anchor
 // ---------------------------------------------------------------------------
 
-/// An Anchor running this profile.
+/// An Anchor.
 ///
 /// Holds an RNG behind a [`RefCell`] because [`IhatAnchor::sign`] takes `&self`
-/// while the per-session nonces `a'`, `b'`, `t'` must be fresh — see the module
-/// docs for why deriving them deterministically would leak the secret key.
+/// while `a'`, `b'`, `t'` must be fresh per session — deriving them from the
+/// request would leak the secret key. See the module docs.
 #[derive(Debug)]
 pub struct ExpAnchor<R: RandomSource> {
     secret: Scalar,
@@ -486,18 +532,17 @@ impl<R: RandomSource> ExpAnchor<R> {
     /// Creates an Anchor from a secret scalar and a source of randomness.
     ///
     /// # Errors
-    /// Returns [`Error::InvalidGroupElement`] if `secret` is not a canonical
-    /// scalar, and [`Error::VerificationFailed`] if it is zero.
+    /// [`Error::InvalidGroupElement`] if `secret` is not canonical,
+    /// [`Error::VerificationFailed`] if it is zero.
     pub fn new(secret: [u8; 32], rng: R) -> Result<Self> {
-        let secret = Option::<Scalar>::from(Scalar::from_repr(secret.into()))
-            .ok_or(Error::InvalidGroupElement)?;
+        let secret = decode_scalar_bytes(secret)?;
         if bool::from(secret.is_zero()) {
             return Err(Error::VerificationFailed);
         }
-        let public_key = encode_point(&(ProjectivePoint::GENERATOR * secret))?;
+        let pk = ProjectivePoint::GENERATOR * secret;
         Ok(Self {
             secret,
-            public_key,
+            public_key: Point(compress(&pk)),
             rng: RefCell::new(rng),
         })
     }
@@ -517,35 +562,34 @@ pub struct AnchorState {
 impl<R: RandomSource> IhatAnchor for ExpAnchor<R> {
     type State = AnchorState;
 
+    /// `SignatureRequest` → `Signature`.
+    ///
+    /// No DLEQ proof is emitted: `(T₁', T₂', r')` already constitutes one, and the
+    /// Client checks it at finalize.
     fn sign(&self, request_body: &[u8]) -> Result<(Vec<u8>, Self::State)> {
         let g = ProjectivePoint::GENERATOR;
-        let mut r = Reader::new(request_body);
-        let y_prime = read_point(&mut r)?;
+        let mut r = Cursor::new(request_body);
+        let y_prime = r.point()?;
+        let endorsement_context = r.var_bytes()?;
         r.expect_end()?;
-        if y_prime == ProjectivePoint::IDENTITY {
+        if bool::from(y_prime.is_identity()) {
             return Err(Error::InvalidGroupElement);
         }
 
+        // The Pedersen generator is bound to the context the Client sent, so `C'`
+        // commits under the same `H` the Client and verifier derive.
+        let h = pedersen_generator(endorsement_context)?;
+
         let mut rng = self.rng.borrow_mut();
-        let z_prime = y_prime * self.secret;
         let a_prime = random_nonzero_scalar(&mut *rng)?;
         let b_prime = random_scalar(&mut *rng)?;
         let t_prime = random_scalar(&mut *rng)?;
 
-        let c_prime = g * a_prime + pedersen_h()? * b_prime;
-        let t1_prime = y_prime * t_prime;
-        let t2_prime = g * t_prime;
-
-        let x_pub = g * self.secret;
-        let (dleq_c, dleq_s) = dleq_prove(&mut *rng, &self.secret, &y_prime, &x_pub, &z_prime)?;
-
-        let mut body = Vec::new();
-        write_point(&z_prime, &mut body)?;
-        write_point(&c_prime, &mut body)?;
-        write_point(&t1_prime, &mut body)?;
-        write_point(&t2_prime, &mut body)?;
-        write_scalar(&dleq_c, &mut body);
-        write_scalar(&dleq_s, &mut body);
+        let mut body = Vec::with_capacity(4 * POINT_LEN);
+        put_point(&(y_prime * self.secret), &mut body); // Z'
+        put_point(&(g * a_prime + h * b_prime), &mut body); // C'
+        put_point(&(y_prime * t_prime), &mut body); // T1'
+        put_point(&(g * t_prime), &mut body); // T2'
 
         Ok((
             body,
@@ -557,18 +601,19 @@ impl<R: RandomSource> IhatAnchor for ExpAnchor<R> {
         ))
     }
 
+    /// `ProofRequest` → `Proof`.
     fn prove(&self, state: Self::State, request_body: &[u8]) -> Result<Vec<u8>> {
-        let mut r = Reader::new(request_body);
-        let e_prime = read_scalar(&mut r)?;
+        let mut r = Cursor::new(request_body);
+        let e_prime = r.scalar()?;
         r.expect_end()?;
 
-        // r' = t' + e' a' x
-        let r_prime = state.t_prime + e_prime * state.a_prime * self.secret;
-
-        let mut body = Vec::new();
-        write_scalar(&r_prime, &mut body);
-        write_scalar(&state.a_prime, &mut body);
-        write_scalar(&state.b_prime, &mut body);
+        let mut body = Vec::with_capacity(3 * SCALAR_LEN);
+        put_scalar(
+            &(state.t_prime + e_prime * state.a_prime * self.secret),
+            &mut body,
+        ); // r'
+        put_scalar(&state.a_prime, &mut body);
+        put_scalar(&state.b_prime, &mut body);
         Ok(body)
     }
 
@@ -581,16 +626,31 @@ impl<R: RandomSource> IhatAnchor for ExpAnchor<R> {
 // Client
 // ---------------------------------------------------------------------------
 
-/// A Client running this profile.
+/// A Client.
 #[derive(Debug, Clone)]
 pub struct ExpClient<R: RandomSource> {
     rng: R,
+    binding: ChallengeBinding,
 }
 
 impl<R: RandomSource> ExpClient<R> {
-    /// Creates a Client drawing all blinding factors from `rng`.
+    /// Creates a Client that binds `challenge_digest`, satisfying protocols §4.1.3
+    /// at the cost of `ihat-rs` compatibility.
     pub const fn new(rng: R) -> Self {
-        Self { rng }
+        Self {
+            rng,
+            binding: ChallengeBinding::MoleBound,
+        }
+    }
+
+    /// Creates a Client with an explicit binding mode.
+    pub const fn with_binding(rng: R, binding: ChallengeBinding) -> Self {
+        Self { rng, binding }
+    }
+
+    /// Which binding mode this Client uses.
+    pub const fn binding(&self) -> ChallengeBinding {
+        self.binding
     }
 }
 
@@ -599,39 +659,43 @@ impl<R: RandomSource> ExpClient<R> {
 pub struct ClientState {
     anchor_public_key: Point,
     x_pub: ProjectivePoint,
-    m: Vec<u8>,
+    nf: Vec<u8>,
+    endorsement_context: Vec<u8>,
     y: ProjectivePoint,
     y_prime: ProjectivePoint,
     v: Scalar,
     gamma: Scalar,
-    /// Present only after `RequestProof`.
+    alpha: Scalar,
+    beta: Scalar,
+    epsilon: Scalar,
+    rho: Scalar,
     stage_two: Option<StageTwo>,
 }
 
 #[derive(Debug, Clone)]
 struct StageTwo {
+    z_prime: ProjectivePoint,
+    c_prime: ProjectivePoint,
+    t1_prime: ProjectivePoint,
+    t2_prime: ProjectivePoint,
     x_hat: ProjectivePoint,
     z_hat: ProjectivePoint,
-    c_prime: ProjectivePoint,
     e: Scalar,
-    alpha: Scalar,
-    beta: Scalar,
-    epsilon: Scalar,
-    rho: Scalar,
+    e_prime: Scalar,
 }
 
-/// A finalized Endorsement under this profile.
+/// A finalized Endorsement.
 ///
-/// `gamma` and `anchor_public_key` are private Client data and are never sent;
-/// the rest is exactly what a presentation reveals.
+/// `gamma` and the granting Anchor's key are private Client data, never
+/// transmitted.
 #[derive(Debug, Clone)]
 pub struct ExpEndorsement {
-    /// `Xhat = γX`, the randomized Anchor key that issuer hiding rests on.
+    /// `X̂ = γX`, the rerandomized Anchor key issuer hiding rests on.
     pub x_hat: ProjectivePoint,
-    /// `Zhat = γxY`.
+    /// `Ẑ = γxY`.
     pub z_hat: ProjectivePoint,
-    /// `m`, carrying `endorsement_context` and the nullifier.
-    pub m: Vec<u8>,
+    /// The nullifier, revealed at presentation.
+    pub nf: Vec<u8>,
     /// Fiat–Shamir challenge.
     pub e: Scalar,
     /// Opened commitment scalar `a`.
@@ -640,15 +704,14 @@ pub struct ExpEndorsement {
     pub b: Scalar,
     /// Response scalar `r`.
     pub r: Scalar,
-    /// The witness for the OR proof. Private.
+    /// The epoch this Endorsement was granted under.
+    pub endorsement_context: Vec<u8>,
     gamma: Scalar,
-    /// Locates this Anchor's branch in the accepted set. Private.
     anchor_public_key: Point,
 }
 
 impl<R: RandomSource> ExpClient<R> {
-    /// Runs both grant exchanges against `anchor` and returns a presentation
-    /// bound to `challenge_digest`.
+    /// Runs both grant exchanges against `anchor`, then presents.
     pub fn grant_and_present(
         &mut self,
         anchor: &ExpAnchor<impl RandomSource>,
@@ -670,138 +733,150 @@ impl<R: RandomSource> IhatClient for ExpClient<R> {
     type State = ClientState;
     type Endorsement = ExpEndorsement;
 
+    /// `Prepare` → `SignatureRequest`.
+    ///
+    /// The nullifier is drawn here and never leaves the Client. The Anchor receives
+    /// `Y' = vY` and the context — the latter deliberately, because it needs it to
+    /// derive the same Pedersen generator `H`.
     fn prepare(
         &mut self,
         anchor_public_key: &Point,
         endorsement_context: &[u8],
     ) -> Result<(Vec<u8>, Self::State)> {
-        let x_pub = decode_point(anchor_public_key)?;
+        let x_pub = decode_point_bytes(&anchor_public_key.0)?;
 
-        let mut nullifier = [0u8; 32];
-        self.rng.fill_bytes(&mut nullifier);
-        let m = encode_m(endorsement_context, &nullifier);
-        let y = hash_to_group(&[&m], DST_H2G_M)?;
-        if y == ProjectivePoint::IDENTITY {
-            return Err(Error::InvalidGroupElement);
-        }
+        let mut nf = alloc::vec![0u8; 32];
+        self.rng.fill_bytes(&mut nf);
+        let y = hash_nullifier(&nf)?;
 
         let v = random_nonzero_scalar(&mut self.rng)?;
         let gamma = random_nonzero_scalar(&mut self.rng)?;
+        let alpha = random_nonzero_scalar(&mut self.rng)?;
+        let beta = random_scalar(&mut self.rng)?;
+        let epsilon = random_nonzero_scalar(&mut self.rng)?;
+        let rho = random_scalar(&mut self.rng)?;
         let y_prime = y * v;
 
         let mut body = Vec::new();
-        write_point(&y_prime, &mut body)?;
+        put_point(&y_prime, &mut body);
+        put_var_bytes(endorsement_context, "endorsement_context", &mut body)?;
 
         Ok((
             body,
             ClientState {
                 anchor_public_key: *anchor_public_key,
                 x_pub,
-                m,
+                nf,
+                endorsement_context: endorsement_context.to_vec(),
                 y,
                 y_prime,
                 v,
                 gamma,
+                alpha,
+                beta,
+                epsilon,
+                rho,
                 stage_two: None,
             },
         ))
     }
 
+    /// `Signature` → `ProofRequest`.
     fn request_proof(
         &mut self,
         mut state: Self::State,
         response_body: &[u8],
     ) -> Result<(Vec<u8>, Self::State)> {
         let g = ProjectivePoint::GENERATOR;
-        let mut r = Reader::new(response_body);
-        let z_prime = read_point(&mut r)?;
-        let c_prime = read_point(&mut r)?;
-        let t1_prime = read_point(&mut r)?;
-        let t2_prime = read_point(&mut r)?;
-        let dleq_c = read_scalar(&mut r)?;
-        let dleq_s = read_scalar(&mut r)?;
+        let mut r = Cursor::new(response_body);
+        let z_prime = r.point()?;
+        let c_prime = r.point()?;
+        let t1_prime = r.point()?;
+        let t2_prime = r.point()?;
         r.expect_end()?;
 
-        // The Anchor must prove it applied its real key to the blinded point.
-        dleq_verify(&state.y_prime, &state.x_pub, &z_prime, &dleq_c, &dleq_s)?;
-
         let v_inv = invert(&state.v)?;
-        let z_hat = z_prime * (state.gamma * v_inv);
+        let alpha_inv = invert(&state.alpha)?;
+        let eps_inv = invert(&state.epsilon)?;
+        let h = pedersen_generator(&state.endorsement_context)?;
+
         let x_hat = state.x_pub * state.gamma;
+        let z_hat = z_prime * (state.gamma * v_inv);
+        let c = c_prime * alpha_inv - h * state.beta;
+        let t1 = (t1_prime - state.y_prime * state.rho) * (eps_inv * v_inv);
+        let t2 = (t2_prime - g * state.rho) * eps_inv;
 
-        let alpha = random_nonzero_scalar(&mut self.rng)?;
-        let beta = random_scalar(&mut self.rng)?;
-        let epsilon = random_nonzero_scalar(&mut self.rng)?;
-        let rho = random_scalar(&mut self.rng)?;
+        let e = fiat_shamir(
+            &x_hat,
+            &state.y,
+            &z_hat,
+            &t1,
+            &t2,
+            &c,
+            &state.endorsement_context,
+        )?;
+        let e_prime = state.epsilon * alpha_inv * state.gamma * e;
 
-        let alpha_inv = invert(&alpha)?;
-        let epsilon_inv = invert(&epsilon)?;
-
-        let c = c_prime * alpha_inv - pedersen_h()? * beta;
-        let t1 = (t1_prime - state.y_prime * rho) * (epsilon_inv * v_inv);
-        let t2 = (t2_prime - g * rho) * epsilon_inv;
-
-        let e = endorsement_challenge(&state.y, &z_hat, &t1, &t2, &c)?;
-        let e_prime = epsilon * alpha_inv * state.gamma * e;
-
-        let mut body = Vec::new();
-        write_scalar(&e_prime, &mut body);
+        let mut body = Vec::with_capacity(SCALAR_LEN);
+        put_scalar(&e_prime, &mut body);
 
         state.stage_two = Some(StageTwo {
+            z_prime,
+            c_prime,
+            t1_prime,
+            t2_prime,
             x_hat,
             z_hat,
-            c_prime,
             e,
-            alpha,
-            beta,
-            epsilon,
-            rho,
+            e_prime,
         });
         Ok((body, state))
     }
 
+    /// `Proof` → Endorsement.
+    ///
+    /// Runs the Pedersen opening check and, in place of a separate DLEQ proof, the
+    /// two relations proving the Anchor applied one `x` to both `Y'` and `G`. All
+    /// four combine as constant-time `Choice`s, so only the public accept/reject
+    /// outcome is branched on.
     fn finalize(&mut self, state: Self::State, response_body: &[u8]) -> Result<Self::Endorsement> {
         let g = ProjectivePoint::GENERATOR;
         let two = state.stage_two.ok_or(Error::VerificationFailed)?;
 
-        let mut r = Reader::new(response_body);
-        let r_prime = read_scalar(&mut r)?;
-        let a_prime = read_scalar(&mut r)?;
-        let b_prime = read_scalar(&mut r)?;
+        let mut r = Cursor::new(response_body);
+        let r_prime = r.scalar()?;
+        let a_prime = r.scalar()?;
+        let b_prime = r.scalar()?;
         r.expect_end()?;
 
-        // "The client then checks Cprime = aprime G + bprime H, that aprime is
-        // invertable" — the commitment opening.
-        if bool::from(a_prime.is_zero()) {
-            return Err(Error::VerificationFailed);
-        }
-        if g * a_prime + pedersen_h()? * b_prime != two.c_prime {
+        let h = pedersen_generator(&state.endorsement_context)?;
+        let ea = two.e_prime * a_prime;
+
+        let a_prime_nonzero = !a_prime.ct_eq(&Scalar::ZERO);
+        let pedersen_ok = two.c_prime.ct_eq(&(g * a_prime + h * b_prime));
+        let dleq_y = (state.y_prime * r_prime).ct_eq(&(two.z_prime * ea + two.t1_prime));
+        let dleq_g = (g * r_prime).ct_eq(&(state.x_pub * ea + two.t2_prime));
+        if !bool::from(a_prime_nonzero & pedersen_ok & dleq_y & dleq_g) {
             return Err(Error::VerificationFailed);
         }
 
-        let alpha_inv = invert(&two.alpha)?;
-        let a = alpha_inv * a_prime;
-        let b = alpha_inv * b_prime - two.beta;
-        let r_final = invert(&two.epsilon)? * (r_prime - two.rho);
-
-        let endorsement = ExpEndorsement {
+        let alpha_inv = invert(&state.alpha)?;
+        let eps_inv = invert(&state.epsilon)?;
+        Ok(ExpEndorsement {
             x_hat: two.x_hat,
             z_hat: two.z_hat,
-            m: state.m,
+            nf: state.nf,
             e: two.e,
-            a,
-            b,
-            r: r_final,
+            a: alpha_inv * a_prime,
+            b: alpha_inv * b_prime - state.beta,
+            r: eps_inv * (r_prime - state.rho),
+            endorsement_context: state.endorsement_context,
             gamma: state.gamma,
             anchor_public_key: state.anchor_public_key,
-        };
-
-        // "The client then verifies Xhat, Zhat, m, e, a, b, r are a valid
-        // endorsement as in the section below."
-        verify_endorsement_proof(&endorsement)?;
-        Ok(endorsement)
+        })
     }
 
+    /// `Present` → `Presentation`.
     fn present(
         &mut self,
         endorsement: &Self::Endorsement,
@@ -812,27 +887,43 @@ impl<R: RandomSource> IhatClient for ExpClient<R> {
             .iter()
             .position(|k| *k == endorsement.anchor_public_key)
             .ok_or(Error::UnknownAnchorKey)?;
-        let decoded: Result<Vec<ProjectivePoint>> = keys.iter().map(decode_point).collect();
-        let decoded = decoded?;
+        let accepted = decode_keys(keys)?;
 
-        let or_proof = or_prove(
+        let branches = or_prove(
             &mut self.rng,
-            &endorsement.gamma,
+            &accepted,
             &endorsement.x_hat,
-            &decoded,
             real_index,
+            &endorsement.gamma,
+            self.binding,
             challenge_digest,
         )?;
 
         let mut out = Vec::new();
-        write_point(&endorsement.x_hat, &mut out)?;
-        write_point(&endorsement.z_hat, &mut out)?;
-        write_opaque_v(&endorsement.m, &mut out);
-        write_scalar(&endorsement.e, &mut out);
-        write_scalar(&endorsement.a, &mut out);
-        write_scalar(&endorsement.b, &mut out);
-        write_scalar(&endorsement.r, &mut out);
-        out.extend_from_slice(&or_proof);
+        // Endorsement
+        put_point(&endorsement.x_hat, &mut out);
+        put_point(&endorsement.z_hat, &mut out);
+        put_var_bytes(&endorsement.nf, "nf", &mut out)?;
+        put_scalar(&endorsement.e, &mut out);
+        put_scalar(&endorsement.a, &mut out);
+        put_scalar(&endorsement.b, &mut out);
+        put_scalar(&endorsement.r, &mut out);
+        put_var_bytes(
+            &endorsement.endorsement_context,
+            "endorsement_context",
+            &mut out,
+        )?;
+        // OrProof: transcripts<0..2^16-1>, a byte length that is a multiple of 97.
+        put_u16_len(
+            branches.len() * TRANSCRIPT_LEN,
+            "OrProof.transcripts",
+            &mut out,
+        )?;
+        for branch in &branches {
+            put_point(&branch.t, &mut out);
+            put_scalar(&branch.c, &mut out);
+            put_scalar(&branch.s, &mut out);
+        }
         Ok(out)
     }
 }
@@ -841,50 +932,35 @@ impl<R: RandomSource> IhatClient for ExpClient<R> {
 // Verification
 // ---------------------------------------------------------------------------
 
-fn endorsement_challenge(
-    y: &ProjectivePoint,
-    z_hat: &ProjectivePoint,
-    t1: &ProjectivePoint,
-    t2: &ProjectivePoint,
-    c: &ProjectivePoint,
-) -> Result<Scalar> {
-    // `e = H(Y, Zhat, T1, T2, C)`, in the draft's order.
-    hash_to_scalar(
-        &[
-            &point_bytes(y)?,
-            &point_bytes(z_hat)?,
-            &point_bytes(t1)?,
-            &point_bytes(t2)?,
-            &point_bytes(c)?,
-        ],
-        DST_CHAL_ENDORSEMENT,
-    )
-}
-
-/// The draft's "Verifying such an endorsement", without the OR proof.
-fn verify_endorsement_proof(e: &ExpEndorsement) -> Result<()> {
-    let g = ProjectivePoint::GENERATOR;
-    let y = hash_to_group(&[&e.m], DST_H2G_M)?;
-    // "It checks a is not zero and Y is not the identity".
-    if bool::from(e.a.is_zero()) || y == ProjectivePoint::IDENTITY {
-        return Err(Error::VerificationFailed);
-    }
-    let t1 = y * e.r - e.z_hat * (e.e * e.a);
-    let t2 = g * e.r - e.x_hat * (e.e * e.a);
-    let c = g * e.a + pedersen_h()? * e.b;
-    if endorsement_challenge(&y, &e.z_hat, &t1, &t2, &c)? == e.e {
-        Ok(())
-    } else {
-        Err(Error::VerificationFailed)
-    }
-}
-
-/// The Moderator's verifier for this profile.
+/// The Moderator's verifier.
 ///
-/// Publicly verifiable: it needs only the accepted Anchor public keys, never a
-/// secret. That is the property [`super::insecure_mock`] cannot provide.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct ExpVerifier;
+/// Publicly verifiable: it holds no secret, only the accepted keys passed in.
+#[derive(Debug, Clone, Copy)]
+pub struct ExpVerifier {
+    binding: ChallengeBinding,
+}
+
+impl Default for ExpVerifier {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ExpVerifier {
+    /// A verifier that requires `challenge_digest` binding, per protocols §4.1.3.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            binding: ChallengeBinding::MoleBound,
+        }
+    }
+
+    /// A verifier with an explicit binding mode.
+    #[must_use]
+    pub const fn with_binding(binding: ChallengeBinding) -> Self {
+        Self { binding }
+    }
+}
 
 impl IhatVerifier for ExpVerifier {
     fn verify(
@@ -896,39 +972,63 @@ impl IhatVerifier for ExpVerifier {
         if keys.is_empty() {
             return Err(Error::VerificationFailed);
         }
-        let mut r = Reader::new(presentation);
-        let x_hat = read_point(&mut r)?;
-        let z_hat = read_point(&mut r)?;
-        let m = r.opaque_v_vec()?;
-        let e = read_scalar(&mut r)?;
-        let a = read_scalar(&mut r)?;
-        let b = read_scalar(&mut r)?;
-        let r_scalar = read_scalar(&mut r)?;
+        let g = ProjectivePoint::GENERATOR;
+        let accepted = decode_keys(keys)?;
 
-        let decoded: Result<Vec<ProjectivePoint>> = keys.iter().map(decode_point).collect();
-        let decoded = decoded?;
-        or_verify(&mut r, &x_hat, &decoded, challenge_digest)?;
+        let mut r = Cursor::new(presentation);
+        let x_hat = r.point()?;
+        let z_hat = r.point()?;
+        let nf = r.var_bytes()?;
+        let e = r.scalar()?;
+        let a = r.scalar()?;
+        let b = r.scalar()?;
+        let r_scalar = r.scalar()?;
+        let endorsement_context = r.var_bytes()?;
+
+        let proof_bytes = r.var_bytes()?;
         r.expect_end()?;
+        if proof_bytes.len() % TRANSCRIPT_LEN != 0 {
+            return Err(Error::RaggedVector {
+                len: proof_bytes.len(),
+                element_size: TRANSCRIPT_LEN,
+            });
+        }
+        let mut pr = Cursor::new(proof_bytes);
+        let mut branches = Vec::with_capacity(proof_bytes.len() / TRANSCRIPT_LEN);
+        while pr.remaining() > 0 {
+            branches.push(Branch {
+                t: pr.point()?,
+                c: pr.scalar()?,
+                s: pr.scalar()?,
+            });
+        }
 
-        // Reconstruct just enough of the Endorsement to run the proof check. The
-        // private fields are unused by verification, which is the point.
-        let candidate = ExpEndorsement {
-            x_hat,
-            z_hat,
-            m,
-            e,
-            a,
-            b,
-            r: r_scalar,
-            gamma: Scalar::ZERO,
-            anchor_public_key: Point([0u8; 33]),
-        };
-        verify_endorsement_proof(&candidate)?;
+        // Well-formedness, in the order `ihat-rs` checks it.
+        if bool::from(a.is_zero())
+            || bool::from(x_hat.is_identity())
+            || bool::from(z_hat.is_identity())
+        {
+            return Err(Error::VerificationFailed);
+        }
+        let y = hash_nullifier(nf)?;
+        if bool::from(y.is_identity()) {
+            return Err(Error::VerificationFailed);
+        }
 
-        let (endorsement_context, nullifier) = decode_m(&candidate.m)?;
+        let ea = e * a;
+        let t1 = y * r_scalar - z_hat * ea;
+        let t2 = g * r_scalar - x_hat * ea;
+        let h = pedersen_generator(endorsement_context)?;
+        let c = g * a + h * b;
+        if fiat_shamir(&x_hat, &y, &z_hat, &t1, &t2, &c, endorsement_context)? != e {
+            return Err(Error::VerificationFailed);
+        }
+
+        or_verify(&branches, &accepted, &x_hat, self.binding, challenge_digest)?;
+
         Ok(VerifiedEndorsement {
-            nullifier: nullifier.to_vec(),
-            endorsement_context,
+            nullifier: nf.to_vec(),
+            endorsement_context: endorsement_context.to_vec(),
         })
     }
 }
