@@ -190,7 +190,7 @@ That is `moderator::NonceStore`, kept separate from the epoch `NullifierStore`.
 ## Tests
 
 ```
-cargo test --all-features                        # 109 tests
+cargo test --all-features                        # 116 tests
 cargo test --manifest-path interop/Cargo.toml     # 4 cross-verification tests
 cargo clippy --all-features --all-targets
 RUSTDOCFLAGS="-D warnings" cargo doc --all-features --no-deps
@@ -204,7 +204,15 @@ only rustdoc will catch.
 `tests/wire_vectors.rs` holds byte-exact hex vectors — the drafts publish none, so
 these are this crate's, offered for cross-implementation checking.
 `tests/appendix_a_flow.rs` drives the complete exchange from Appendix A of the
-protocols draft. `tests/exp_ihat_profile.rs` exercises the experimental profile.
+protocols draft on `insecure_mock`; **`tests/appendix_a_exp_ihat.rs` drives the same
+exchange on real cryptography** — the profile's actual grant messages carried inside
+the actual `EndorsementRequest`/`EndorsementResponse` envelopes, redeemed through a
+real OR proof against a real accepted set. `tests/exp_ihat_profile.rs` exercises the
+profile in isolation.
+
+After that, exactly one piece of cryptography in the reachable protocol surface is
+still a stand-in: the Privacy Pass token in the credential half, which needs RFC 9578
+issuance.
 
 `interop/` is a detached package that differential-tests the profile against
 `ihat-rs` in both directions — our presentations verify under theirs, theirs verify

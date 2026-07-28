@@ -213,6 +213,33 @@ strings.
 cargo test --manifest-path interop/Cargo.toml
 ```
 
+### End-to-end through the protocol
+
+`tests/appendix_a_exp_ihat.rs` drives Appendix A of the protocols draft on this
+profile: the `WWW-Authenticate` challenge, challenge binding over the decoded
+octets, both grant exchanges with their bodies carried inside real
+`EndorsementRequest`/`EndorsementResponse` envelopes, redemption through
+`Moderator::redeem`, the credential exchange, and the update. Seven tests, including:
+
+- issuer hiding at the protocol level — every Anchor in the accepted set can issue,
+  presentation size does not vary, and what the Moderator ends up holding is an epoch
+  it already knew plus a nullifier
+- an endorsement cannot be redeemed twice (real nullifier, real store)
+- a redemption bound to another challenge fails — and note the error is
+  `VerificationFailed`, not the mock's `ChallengeMismatch`, because with real
+  cryptography the Moderator genuinely cannot distinguish "wrong challenge" from
+  "invalid proof". That is the better outcome: §8 warns that `redeem`'s distinct
+  error variants must not be surfaced to Clients, and here there is nothing to
+  surface
+- an endorsement from a previous epoch verifies cryptographically but is refused by
+  the epoch check, so the two checks are independent and correctly ordered
+- the accepted set's order is load-bearing: a permutation does not verify
+- an unaccepted Anchor completes the grant fine but cannot present
+
+This matters because it exercises the profile against the *protocol machinery*
+rather than a harness built around it. The only remaining stand-in is the Privacy
+Pass token in the credential half.
+
 ### Property tests
 
 `tests/exp_ihat_profile.rs` — 21 tests:

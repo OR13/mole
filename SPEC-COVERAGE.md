@@ -37,7 +37,7 @@ Legend: ✅ implemented · 🟡 partial, see note · ⬜ structures only, semant
 | 9.2 | Credential Type registry | ✅ | `registry::CredentialType`, candidate values `0x0001`–`0x0003`. |
 | 9.2.4 | Greased Values | ✅ | `registry::GREASE_CREDENTIAL_TYPES`, with a test that the table equals the documented `0x?A?A` pattern. |
 | 9.3 | Media Types | ✅ | `endorsement::ENDORSEMENT_{REQUEST,RESPONSE}_MEDIA_TYPE`. Full registration templates are a draft TODO. |
-| A | Example | ✅ | `tests/appendix_a_flow.rs` drives the whole figure. |
+| A | Example | ✅ | `tests/appendix_a_flow.rs` drives the whole figure on `insecure_mock`; `tests/appendix_a_exp_ihat.rs` drives it on real IHAT cryptography, with the grant bodies carried through the real transport envelopes. The credential half is still a stand-in token pending RFC 9578 issuance. |
 
 ## draft-jms-mole-http-transport-00
 

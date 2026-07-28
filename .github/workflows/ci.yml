@@ -80,4 +80,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       # --locked matters here: holding 1.75 depends on the committed lockfile
       # pinning zeroize below the version that requires edition2024. See #12.
-      - run: cargo build --all-features --locked
+      # Running the tests, not just building, is what catches a post-1.75 API
+      # sneaking into test code.
+      - run: cargo test --all-features --locked
