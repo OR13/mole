@@ -126,10 +126,10 @@ impl Message for CredentialResponse {
 /// # `Challenge` is undefined
 ///
 /// Section 5.1.3 carries an explicit TODO: "the exact mapping between the spend
-/// and refund operations of [ACT] and MoLE's predicate and update is not settled.
-/// In particular, Challenge for this type must express the predicate and the
-/// charged amount, and its contents are not yet defined." [`Challenge`] is
-/// therefore an opaque passthrough, not a structure.
+/// and refund operations of \[ACT\] and MoLE's predicate and update is not
+/// settled. In particular, Challenge for this type must express the predicate and
+/// the charged amount, and its contents are not yet defined." [`act::Challenge`]
+/// is therefore an opaque passthrough, not a structure.
 pub mod act {
     use super::{write_opaque_v, Decode, Encode, Message, Reader, Result, Vec};
     use crate::binding::ChallengeDigest;
