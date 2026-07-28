@@ -1,0 +1,41 @@
+[package]
+name = "mole"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.75"
+license = "MIT"
+description = "Wire format, HTTP transport, and Moderator state machine for Moderation of unLinkable Endorsements (MoLE), per draft-jms-mole-{architecture,protocols,http-transport}-00"
+repository = "https://github.com/OR13/mole"
+documentation = "https://docs.rs/mole"
+readme = "README.md"
+keywords = ["mole", "privacypass", "unlinkable", "ietf", "tokens"]
+categories = ["cryptography", "encoding", "network-programming"]
+exclude = ["/.github"]
+
+[dependencies]
+sha2 = { version = "0.10", default-features = false }
+base64 = { version = "0.22", default-features = false, features = ["alloc"] }
+
+[features]
+default = ["std"]
+std = []
+
+# Enables `crypto::insecure_mock`, a DELIBERATELY INSECURE stand-in for the
+# unpublished [CRYPTO] document. It exists so the end-to-end message flow can be
+# exercised in tests. It provides NO unlinkability, NO issuer hiding, and NO
+# blindness. Never enable this outside tests. See README.md.
+insecure-mock = []
+
+[lints.rust]
+missing_docs = "warn"
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+# The docs quote the drafts extensively; prose full of protocol and role names
+# ("MoLE", "Anchor", "Moderator") is not a markdown defect.
+doc_markdown = "allow"
