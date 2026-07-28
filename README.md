@@ -1,7 +1,12 @@
-# mole
+# mole-exp
 
-A Rust implementation of **MoLE** — Moderation of unLinkable Endorsements — covering
-the parts that the IETF drafts actually specify.
+An experimental Rust implementation of **MoLE** — Moderation of unLinkable
+Endorsements — covering the parts that the IETF drafts actually specify, plus an
+IHAT profile that cross-verifies against the reference implementation the MoLE
+authors publish.
+
+Not published to crates.io, and `publish = false` in the manifest. The `-exp`
+suffix is load-bearing.
 
 [![CI](https://github.com/OR13/mole/actions/workflows/ci.yml/badge.svg)](https://github.com/OR13/mole/actions/workflows/ci.yml)
 
@@ -14,10 +19,11 @@ from Google, Mozilla, and Cloudflare.
 
 ## ⚠️ Read this before you use it
 
-**This crate contains no working cryptography, and that is not an oversight.**
+**Nothing here is deployable.** The default build contains no cryptography, and the
+one cryptographic feature implements a construction that has not been audited.
 
-The protocols draft specifies IHAT's message *structures* and then defers every
-cryptographic operation to a companion document that does not exist yet:
+The protocols draft specifies IHAT's message *structures* and defers every
+cryptographic operation to a companion document:
 
 > The cryptographic operations, and the contents of every message body, are
 > defined in [CRYPTO]. Until that document is complete, bodies in this section are
@@ -25,21 +31,32 @@ cryptographic operation to a companion document that does not exist yet:
 >
 > — [§4.1, `draft-jms-mole-protocols-00`](https://datatracker.ietf.org/doc/draft-jms-mole-protocols/)
 
-`[CRYPTO]` ("MoLE Cryptography") is cited with no date and is not on the
-Datatracker. The same draft notes that "IHAT is a placeholder name," that the two
-grant exchanges still need a correlation mechanism, and that the protocols "are not
-final. Some may be removed, others added." The registry values are labelled
-candidates, not assignments.
+`[CRYPTO]` has since been written, but it is not on the IETF Datatracker and is not
+an interoperable specification: it names no group directly, gives no domain
+separation tag, and publishes no test vectors. The MoLE org does publish a reference
+implementation,
+[`ihat-rs`](https://github.com/Moderation-of-unLinkable-Endorsements/ihat-rs), by one
+of the draft authors, and that settles all of it.
 
-So what you get here is everything the drafts *do* pin down — the wire format, the
+So the default build is everything the drafts *do* pin down — the wire format, the
 HTTP carriage, challenge binding, the registries and greasing rules, and the
 Moderator's replay state machine — with the cryptography expressed as the trait
-boundary a future `[CRYPTO]` implementation plugs into. Nothing in this crate
-invents a scheme to fill that gap.
+boundary in `src/crypto.rs`. Two dependencies, `#![no_std]`, no invented schemes.
 
-For running the flow end to end there is `crypto::insecure_mock`, behind an
-off-by-default feature. It provides no blindness, no issuer hiding, no public
-verifiability, and no unlinkability. It is a test fixture. Do not deploy it.
+The off-by-default **`exp-ihat`** feature implements IHAT over P-256, aligned
+byte-for-byte with `ihat-rs` and cross-verified against it in both directions.
+Blindness, issuer hiding, public verifiability and unlinkability are real. It is the
+more dangerous half of this crate precisely because it works: `ihat-rs` states it has
+not been audited, and interoperability is agreement, not correctness.
+
+One thing cannot be reconciled: `ihat-rs` has **no `challenge_digest` anywhere**, so
+protocols §4.1.3's two MUSTs about binding it are satisfied by no implementation. The
+profile exposes `ChallengeBinding` with a mode for each side of that contradiction.
+See [`EXP-IHAT-PROFILE.md`](EXP-IHAT-PROFILE.md).
+
+The drafts also note that "IHAT is a placeholder name", that the two grant exchanges
+still need a correlation mechanism, and that the protocols "are not final. Some may
+be removed, others added." Registry values are candidates, not assignments.
 
 ## What is implemented
 
@@ -55,23 +72,30 @@ verifiability, and no unlinkability. It is a test fixture. Do not deploy it.
 | Greasing: value selection, and grease-as-unknown on the Moderator | ✅ |
 | Epoch nullifier store, single-use enforcement, token nonce replay | ✅ |
 | 200/401/403 challenge semantics | ✅ |
-| IHAT cryptography | ❌ `[CRYPTO]` unpublished — trait only |
-| Longfellow proving/verifying | ❌ needs `draft-google-cfrg-libzk` + circuit |
-| ACT spend/refund | ❌ needs `draft-schlesinger-cfrg-act` |
-| Privacy Pass issuance (VOPRF, batched tokens) | ❌ needs RFC 9578 impl |
-| Key rotation and discovery | ❌ draft section is `TODO.` |
+| IHAT cryptography (endorsement `0x0002`) | ✅ `exp-ihat`, over P-256, cross-verified against `ihat-rs` |
+| Privacy Pass Reverse Flow (credential `0x0002`) | ✅ carried opaquely per §5.2.1; `reverse_flow::Token` parses what a Moderator must read; run end to end against `privacypass` |
+
+MoLE specifies several endorsement and credential protocols to demonstrate agility;
+a deployment picks one of each. This crate implements IHAT and Privacy Pass Reverse
+Flow. The wire structures, registries and dispatch for the others are present and
+tested — only their cryptography is out of scope, and Longfellow's and ACT's
+underlying drafts are not in a state to build against.
 
 [`SPEC-COVERAGE.md`](SPEC-COVERAGE.md) maps every draft section to what this crate
 does with it, including the drafts' own open questions.
 
 ## Usage
 
+Not on crates.io. Take it by path or git if you want to experiment:
+
 ```toml
 [dependencies]
-mole = "0.1"
+mole-exp = { git = "https://github.com/OR13/mole" }
 ```
 
-Two dependencies: `sha2` and `base64`. `#![no_std]` with `alloc`; `forbid(unsafe_code)`.
+The library is still `mole` to import. Two dependencies in the default build,
+`sha2` and `base64`; `exp-ihat` adds `p256`. `#![no_std]` with `alloc` throughout,
+including the profile; `forbid(unsafe_code)`.
 
 ```rust
 use mole::binding::ChallengeDigest;
@@ -131,15 +155,39 @@ That is `moderator::NonceStore`, kept separate from the epoch `NullifierStore`.
 ## Tests
 
 ```
-cargo test --all-features    # 88 tests
+cargo test --all-features                        # 111 tests
+cargo test --manifest-path interop/Cargo.toml     # 7 interop + end-to-end tests
 cargo clippy --all-features --all-targets
-cargo build --no-default-features   # no_std
+RUSTDOCFLAGS="-D warnings" cargo doc --all-features --no-deps
+cargo build --no-default-features                # no_std
 ```
+
+`cargo doc` is part of the check, not an afterthought: the docs quote the drafts
+constantly, and a bracketed citation like `[ACT]` is a broken intra-doc link that
+only rustdoc will catch.
 
 `tests/wire_vectors.rs` holds byte-exact hex vectors — the drafts publish none, so
 these are this crate's, offered for cross-implementation checking.
 `tests/appendix_a_flow.rs` drives the complete exchange from Appendix A of the
-protocols draft.
+protocols draft on real cryptography — the profile's actual grant messages carried
+inside the actual `EndorsementRequest`/`EndorsementResponse` envelopes, redeemed
+through a real OR proof against a real accepted set. `tests/exp_ihat_profile.rs`
+exercises the profile in isolation.
+
+And `interop/tests/appendix_a_end_to_end.rs` runs the same exchange with **no mocks
+at all** — real IHAT endorsements plus real RFC 9578 Privacy Pass credentials via
+`privacypass`, including presentation and reissue. Every piece of cryptography in the
+reachable protocol surface is now real.
+
+`interop/` is a detached package for tests that need dependencies the library
+refuses to take. It differential-tests the profile against `ihat-rs` in both
+directions — our presentations verify under theirs, theirs verify
+under ours, and re-encoding is byte-identical. Since neither the drafts nor
+`ihat-rs` publish test vectors, that cross-check stands in for them, and it is
+stronger: it exercises both roles rather than fixed byte strings. It also holds the no-mocks end-to-end run, which needs
+`privacypass` — std-only, with an async issuer API. Keeping both out there is what
+lets the library stay `no_std` with two dependencies while still being demonstrably
+complete.
 
 ## Drafts tracked
 
@@ -149,6 +197,21 @@ Jackson (Mozilla), and Thibault Meunier (Cloudflare):
 - [`draft-jms-mole-architecture-00`](https://datatracker.ietf.org/doc/draft-jms-mole-architecture/)
 - [`draft-jms-mole-protocols-00`](https://datatracker.ietf.org/doc/draft-jms-mole-protocols/)
 - [`draft-jms-mole-http-transport-00`](https://datatracker.ietf.org/doc/draft-jms-mole-http-transport/)
+
+For the `exp-ihat` profile the normative artifact is
+[`ihat-rs`](https://github.com/Moderation-of-unLinkable-Endorsements/ihat-rs)
+(pinned by revision in `interop/Cargo.toml`), not the prose. Where the two disagree
+— the issuance transcript, the Pedersen generator, point compression, the OR proof,
+the existence of `m` — the profile follows the code, because the code is executable
+and the draft is not.
+
+Also relevant,
+[`draft-authors-mole-crypto.md`](https://github.com/Moderation-of-unLinkable-Endorsements/internet-drafts/blob/main/draft-authors-mole-crypto.md)
+— which has no Datatracker entry and no revision number. The profile does not follow
+it directly; see below.
+
+`exp-ihat` also relies on RFC 9380 for hash-to-curve, and RFC 9578 governs the
+Privacy Pass tokens the credential layer carries.
 
 Upstream source: [Moderation-of-unLinkable-Endorsements/internet-drafts](https://github.com/Moderation-of-unLinkable-Endorsements/internet-drafts).
 

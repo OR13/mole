@@ -25,24 +25,33 @@
 //!
 //! ## What is NOT implemented, and why
 //!
-//! **No cryptography.** This is the load-bearing caveat. Section 4.1 of the
-//! protocols draft specifies IHAT's message structures and then defers every
-//! cryptographic operation to a `[CRYPTO]` document that does not exist yet:
+//! **No cryptography in the default build.** This is the load-bearing caveat.
+//! Section 4.1 of the protocols draft specifies IHAT's message structures and then
+//! defers every cryptographic operation to a `[CRYPTO]` document:
 //!
 //! > The cryptographic operations, and the contents of every message body, are
 //! > defined in \[CRYPTO\]. Until that document is complete, bodies in this
 //! > section are opaque byte strings produced and consumed by the functions named
 //! > below.
 //!
+//! `[CRYPTO]` has since been written, but it is not on the IETF Datatracker and is
+//! not an interoperable specification: it names no group directly, supplies no
+//! domain separation tag, and publishes no test vectors. The MoLE org does publish a
+//! reference implementation, `ihat-rs`, which settles all of that — so that is what
+//! `exp-ihat` follows.
+//!
 //! The other schemes are likewise external: Longfellow needs
 //! `draft-google-cfrg-libzk` plus an out-of-band circuit, ACT needs
 //! `draft-schlesinger-cfrg-act`, and the Privacy Pass credential types need
 //! RFC 9578 issuance. So the cryptographic surface here is the trait boundary in
-//! [`crypto`], and nothing in this crate invents a scheme to fill it.
+//! [`crypto`], and the default build invents no scheme to fill it.
 //!
-//! For running the flow end to end there is [`crypto::insecure_mock`], behind the
-//! off-by-default `insecure-mock` feature. It is deliberately and thoroughly
-//! insecure; read its module documentation before touching it.
+//! The off-by-default `exp-ihat` feature fills it: `crypto::exp_ihat` implements
+//! IHAT over P-256, aligned byte-for-byte with `ihat-rs`, the reference
+//! implementation published in the MoLE org by a draft author, and cross-verified
+//! against it in both directions. The security properties are real and it
+//! interoperates — but `ihat-rs` is explicit that it has not been audited. Not
+//! deployable. See `EXP-IHAT-PROFILE.md`.
 //!
 //! ## Example: a Moderator challenge, and a Client answering it
 //!

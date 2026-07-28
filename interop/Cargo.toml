@@ -1,0 +1,43 @@
+# A detached package, deliberately NOT a workspace member of the crate above it.
+#
+# This is where tests live that need dependencies the library itself refuses to
+# take. Two kinds so far:
+#
+#   * differential tests against `ihat-rs`, the reference implementation published
+#     by a MoLE draft author — needs a git dependency, and Cargo cannot make
+#     dev-dependencies optional
+#   * an end-to-end run of Appendix A with real Privacy Pass credentials — needs
+#     `privacypass`, which is std-only and whose issuer API is async
+#
+# Keeping both out here is what lets `mole-exp` stay `no_std` with two
+# dependencies while still being demonstrably complete.
+#
+# Run it with:
+#   cargo test --manifest-path interop/Cargo.toml
+[workspace]
+
+[package]
+name = "mole-exp-interop"
+version = "0.0.0"
+edition = "2021"
+rust-version = "1.75"
+publish = false
+description = "Cross-implementation and end-to-end tests for mole-exp that need heavy external dependencies"
+
+[dependencies]
+
+[dev-dependencies]
+mole = { package = "mole-exp", path = "..", features = ["exp-ihat"] }
+# Pinned to a revision so a change upstream shows up as a deliberate bump here
+# rather than as a mysterious CI failure.
+ihat = { package = "ihat-rs", git = "https://github.com/Moderation-of-unLinkable-Endorsements/ihat-rs", rev = "38673f12ab7ad215a5f3dbe703f893304323e393" }
+p256 = { version = "0.13", default-features = false, features = ["arithmetic"] }
+rand_core = "0.6"
+# RFC 9578 Privacy Pass issuance, for the credential half of Appendix A. std-only,
+# and its issuer API is async — which is exactly why it lives out here.
+privacypass = { version = "0.2.0-pre.2", features = ["test-utils"] }
+tokio = { version = "1", features = ["macros", "rt"] }
+# The type-1 (VOPRF P-384) cipher suite privacypass is parameterised over.
+p384 = { version = "0.13", default-features = false, features = ["arithmetic"] }
+typenum = "1"
+tls_codec = { version = "0.5", features = ["std", "derive"] }

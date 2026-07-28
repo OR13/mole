@@ -5,3 +5,5 @@
 .DS_Store
 .idea/
 .vscode/
+/interop/target
+/.git-worktrees

@@ -72,6 +72,16 @@ pub enum Error {
     WrongEpoch,
     /// Verification of a proof, signature, or MAC failed.
     VerificationFailed,
+    /// A field that must encode a group element or scalar did not.
+    ///
+    /// Only produced by `crypto::exp_ihat`. The drafts define no group, so this
+    /// variant is about that profile's guessed encoding, not a spec requirement.
+    InvalidGroupElement,
+    /// A presented Endorsement names an Anchor outside the accepted set.
+    ///
+    /// Only produced by `crypto::exp_ihat`, where the Client must locate its own
+    /// Anchor's position to build the OR proof.
+    UnknownAnchorKey,
 }
 
 impl fmt::Display for Error {
@@ -106,6 +116,10 @@ impl fmt::Display for Error {
             Self::NullifierAlreadySpent => f.write_str("nullifier already spent in this epoch"),
             Self::WrongEpoch => f.write_str("endorsement is not valid in the current epoch"),
             Self::VerificationFailed => f.write_str("verification failed"),
+            Self::InvalidGroupElement => f.write_str("not a valid group element or scalar"),
+            Self::UnknownAnchorKey => {
+                f.write_str("endorsement names an Anchor outside the accepted set")
+            }
         }
     }
 }

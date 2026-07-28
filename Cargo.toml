@@ -1,30 +1,43 @@
 [package]
-name = "mole"
+name = "mole-exp"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.75"
 license = "MIT"
-description = "Wire format, HTTP transport, and Moderator state machine for Moderation of unLinkable Endorsements (MoLE), per draft-jms-mole-{architecture,protocols,http-transport}-00"
+description = "EXPERIMENTAL. Wire format, HTTP transport, and Moderator state machine for Moderation of unLinkable Endorsements (MoLE), per draft-jms-mole-{architecture,protocols,http-transport}-00, plus an explicitly-guessed IHAT profile that is not interoperable with anything"
 repository = "https://github.com/OR13/mole"
-documentation = "https://docs.rs/mole"
-readme = "README.md"
+publish = false
 keywords = ["mole", "privacypass", "unlinkable", "ietf", "tokens"]
 categories = ["cryptography", "encoding", "network-programming"]
 exclude = ["/.github"]
+
+[lib]
+name = "mole"
 
 [dependencies]
 sha2 = { version = "0.10", default-features = false }
 base64 = { version = "0.22", default-features = false, features = ["alloc"] }
 
+# Only for the `exp-ihat` profile. P-256 is the group the drafts point at, and
+# `hash2curve` gives the RFC 9380 P256_XMD:SHA-256_SSWU_RO_ suite the crypto
+# draft's "RO based Hash2Curve" calls for. Held at the 0.13 line because 0.14
+# requires Rust 1.85 and this crate's MSRV is 1.75.
+p256 = { version = "0.13.2", default-features = false, features = [
+    "arithmetic",
+    "hash2curve",
+], optional = true }
+
 [features]
 default = ["std"]
 std = []
 
-# Enables `crypto::insecure_mock`, a DELIBERATELY INSECURE stand-in for the
-# unpublished [CRYPTO] document. It exists so the end-to-end message flow can be
-# exercised in tests. It provides NO unlinkability, NO issuer hiding, and NO
-# blindness. Never enable this outside tests. See README.md.
-insecure-mock = []
+# Enables `crypto::exp_ihat`, an implementation of IHAT over P-256 aligned
+# byte-for-byte with `ihat-rs`, the reference implementation published in the MoLE
+# org by a draft author, and cross-verified against it by `interop/`. It
+# interoperates — but `ihat-rs` states it has not been audited, the construction
+# has no security proof or public cryptanalysis, and it is still under revision
+# upstream. Never enable this outside tests. See `EXP-IHAT-PROFILE.md`.
+exp-ihat = ["dep:p256"]
 
 [lints.rust]
 missing_docs = "warn"
