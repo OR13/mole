@@ -113,7 +113,7 @@ decides. See [`EXP-IHAT-PROFILE.md`](EXP-IHAT-PROFILE.md) and
 | IHAT cryptography | 🟡 trait boundary; `exp-ihat` implements it over P-256, cross-verified against `ihat-rs` |
 | Longfellow proving/verifying | ❌ needs `draft-google-cfrg-libzk` + circuit |
 | ACT spend/refund | ❌ needs `draft-schlesinger-cfrg-act` |
-| Privacy Pass issuance (VOPRF, batched tokens) | ❌ needs RFC 9578 impl |
+| Privacy Pass issuance (VOPRF, batched tokens) | ⬜ carried opaquely per §5.2.1; `reverse_flow::Token` parses what a Moderator must read; demonstrated end to end against `privacypass` in `interop/` |
 | Key rotation and discovery | ❌ draft section is `TODO.` |
 
 [`SPEC-COVERAGE.md`](SPEC-COVERAGE.md) maps every draft section to what this crate
@@ -190,8 +190,8 @@ That is `moderator::NonceStore`, kept separate from the epoch `NullifierStore`.
 ## Tests
 
 ```
-cargo test --all-features                        # 116 tests
-cargo test --manifest-path interop/Cargo.toml     # 4 cross-verification tests
+cargo test --all-features                        # 121 tests
+cargo test --manifest-path interop/Cargo.toml     # 7 interop + end-to-end tests
 cargo clippy --all-features --all-targets
 RUSTDOCFLAGS="-D warnings" cargo doc --all-features --no-deps
 cargo build --no-default-features                # no_std
@@ -210,17 +210,20 @@ the actual `EndorsementRequest`/`EndorsementResponse` envelopes, redeemed throug
 real OR proof against a real accepted set. `tests/exp_ihat_profile.rs` exercises the
 profile in isolation.
 
-After that, exactly one piece of cryptography in the reachable protocol surface is
-still a stand-in: the Privacy Pass token in the credential half, which needs RFC 9578
-issuance.
+And `interop/tests/appendix_a_end_to_end.rs` runs the same exchange with **no mocks
+at all** — real IHAT endorsements plus real RFC 9578 Privacy Pass credentials via
+`privacypass`, including presentation and reissue. Every piece of cryptography in the
+reachable protocol surface is now real.
 
-`interop/` is a detached package that differential-tests the profile against
-`ihat-rs` in both directions — our presentations verify under theirs, theirs verify
+`interop/` is a detached package for tests that need dependencies the library
+refuses to take. It differential-tests the profile against `ihat-rs` in both
+directions — our presentations verify under theirs, theirs verify
 under ours, and re-encoding is byte-identical. Since neither the drafts nor
 `ihat-rs` publish test vectors, that cross-check stands in for them, and it is
-stronger: it exercises both roles rather than fixed byte strings. It lives in its
-own package because it needs a git dependency and Cargo cannot make
-dev-dependencies optional.
+stronger: it exercises both roles rather than fixed byte strings. It also holds the no-mocks end-to-end run, which needs
+`privacypass` — std-only, with an async issuer API. Keeping both out there is what
+lets the library stay `no_std` with two dependencies while still being demonstrably
+complete.
 
 ## Drafts tracked
 

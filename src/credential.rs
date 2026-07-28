@@ -311,6 +311,7 @@ pub mod act {
 /// See [`crate::moderator::NonceStore`].
 pub mod reverse_flow {
     use super::{write_opaque_v, Decode, Encode, Error, Message, Reader, Result, Vec};
+    use crate::binding::ChallengeDigest;
 
     /// Credential type value for Privacy Pass Reverse Flow.
     pub const CREDENTIAL_TYPE: super::CredentialType =
@@ -410,6 +411,126 @@ pub mod reverse_flow {
     }
 
     impl Message for Update {}
+
+    /// Known `token_type` values and their authenticator lengths, `Nk`.
+    ///
+    /// From the Privacy Pass token type registry. A Moderator needs these to bound
+    /// a `Token`'s length; the values are RFC 9578's, not MoLE's.
+    pub const TOKEN_TYPES: &[(u16, usize)] = &[
+        (0x0001, 48),  // VOPRF (P-384, SHA-384), privately verifiable
+        (0x0002, 256), // Blind RSA (2048-bit), publicly verifiable
+        (0x0005, 64),  // VOPRF (ristretto255, SHA-512), privately verifiable
+    ];
+
+    /// Authenticator length for a known `token_type`, or `None` if unrecognised.
+    #[must_use]
+    pub fn authenticator_len(token_type: u16) -> Option<usize> {
+        let mut i = 0;
+        while i < TOKEN_TYPES.len() {
+            if TOKEN_TYPES[i].0 == token_type {
+                return Some(TOKEN_TYPES[i].1);
+            }
+            i += 1;
+        }
+        None
+    }
+
+    /// A parsed RFC 9578 `Token` — the bytes MoLE carries in
+    /// [`PresentationAndUpdate::token`].
+    ///
+    /// ```text
+    /// struct {
+    ///   uint16_t token_type;
+    ///   uint8_t nonce[32];
+    ///   uint8_t challenge_digest[32];
+    ///   uint8_t token_key_id[32];
+    ///   uint8_t authenticator[Nk];
+    /// } Token;
+    /// ```
+    ///
+    /// # Why this is here, and what it is not
+    ///
+    /// MoLE passes `TokenRequest` and `TokenResponse` through opaquely — Section
+    /// 5.2.1 defines no structures for them, and this module defines no wrappers.
+    /// The `Token` is different: Section 5.2.2 puts two *MoLE* requirements on its
+    /// contents, and a Moderator cannot enforce either without reading the fields:
+    ///
+    /// * the `challenge_digest` must equal the Moderator's constant value, and
+    /// * the `nonce` must not have been seen before ([`crate::moderator::NonceStore`]).
+    ///
+    /// So this is a **parser, not cryptography**. It does not verify the
+    /// authenticator, which requires the issuer's key and an RFC 9578
+    /// implementation. It exists so the Moderator's half of Section 5.2.2 can be
+    /// implemented without one.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct Token<'a> {
+        /// Privacy Pass token type.
+        pub token_type: u16,
+        /// The single-use nonce. This is what anti-replay rests on.
+        pub nonce: [u8; 32],
+        /// Fixed at issuance. For this credential type it is the Moderator's
+        /// constant challenge digest, *not* a per-request value.
+        pub challenge_digest: ChallengeDigest,
+        /// Identifies the issuing key.
+        pub token_key_id: [u8; 32],
+        /// The MAC or signature. Verifying it is out of scope here.
+        pub authenticator: &'a [u8],
+    }
+
+    impl<'a> Token<'a> {
+        /// Fixed-size prefix before the authenticator: type, nonce, digest, key id.
+        pub const PREFIX_LEN: usize = 2 + 32 + 32 + 32;
+
+        /// Parses a `Token`.
+        ///
+        /// The authenticator is the remainder. For a recognised `token_type` its
+        /// length must match [`authenticator_len`]; for an unrecognised one any
+        /// non-empty remainder is accepted, since a Moderator may be configured with
+        /// a type this crate predates.
+        ///
+        /// # Errors
+        /// [`Error::UnexpectedEof`] if the input is shorter than the fixed prefix,
+        /// and [`Error::MalformedHeader`] if a known type's authenticator is the
+        /// wrong length or an unknown type's is empty.
+        pub fn parse(bytes: &'a [u8]) -> Result<Self> {
+            let mut r = Reader::new(bytes);
+            let token_type = r.u16()?;
+            let nonce = r.array::<32>()?;
+            let challenge_digest = ChallengeDigest(r.array::<32>()?);
+            let token_key_id = r.array::<32>()?;
+            let authenticator = r.take_rest();
+
+            match authenticator_len(token_type) {
+                Some(nk) if authenticator.len() != nk => {
+                    return Err(Error::MalformedHeader("Token.authenticator length"));
+                }
+                None if authenticator.is_empty() => {
+                    return Err(Error::MalformedHeader("Token.authenticator empty"));
+                }
+                _ => {}
+            }
+
+            Ok(Self {
+                token_type,
+                nonce,
+                challenge_digest,
+                token_key_id,
+                authenticator,
+            })
+        }
+
+        /// Serializes back to the RFC 9578 encoding.
+        #[must_use]
+        pub fn to_bytes(&self) -> Vec<u8> {
+            let mut out = Vec::with_capacity(Self::PREFIX_LEN + self.authenticator.len());
+            out.extend_from_slice(&self.token_type.to_be_bytes());
+            out.extend_from_slice(&self.nonce);
+            out.extend_from_slice(self.challenge_digest.as_bytes());
+            out.extend_from_slice(&self.token_key_id);
+            out.extend_from_slice(self.authenticator);
+            out
+        }
+    }
 }
 
 /// Budget Privacy Pass, credential type `0x0003` (Section 5.3).
@@ -524,6 +645,7 @@ pub mod budget {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::binding::ChallengeDigest;
     use alloc::vec;
 
     #[test]
@@ -607,5 +729,70 @@ mod tests {
             .unwrap()
             .token_response
             .is_empty());
+    }
+
+    fn sample_token(token_type: u16, nk: usize) -> Vec<u8> {
+        let mut t = Vec::new();
+        t.extend_from_slice(&token_type.to_be_bytes());
+        t.extend_from_slice(&[0x11u8; 32]);
+        t.extend_from_slice(&[0x22u8; 32]);
+        t.extend_from_slice(&[0x33u8; 32]);
+        t.extend_from_slice(&vec![0x44u8; nk]);
+        t
+    }
+
+    #[test]
+    fn token_round_trips_for_every_known_type() {
+        for &(token_type, nk) in reverse_flow::TOKEN_TYPES {
+            let bytes = sample_token(token_type, nk);
+            let token = reverse_flow::Token::parse(&bytes).unwrap();
+            assert_eq!(token.token_type, token_type);
+            assert_eq!(token.nonce, [0x11u8; 32]);
+            assert_eq!(token.challenge_digest, ChallengeDigest([0x22u8; 32]));
+            assert_eq!(token.token_key_id, [0x33u8; 32]);
+            assert_eq!(token.authenticator.len(), nk);
+            assert_eq!(token.to_bytes(), bytes);
+        }
+    }
+
+    #[test]
+    fn a_known_token_type_with_the_wrong_authenticator_length_is_malformed() {
+        // Type 0x0001 requires Nk = 48.
+        for wrong in [0usize, 47, 49, 64] {
+            let bytes = sample_token(0x0001, wrong);
+            assert!(
+                reverse_flow::Token::parse(&bytes).is_err(),
+                "Nk={wrong} should be rejected for token_type 0x0001"
+            );
+        }
+        assert!(reverse_flow::Token::parse(&sample_token(0x0001, 48)).is_ok());
+    }
+
+    #[test]
+    fn an_unknown_token_type_is_accepted_with_any_non_empty_authenticator() {
+        // A Moderator may be configured with a type this crate predates, so an
+        // unrecognised value must not be a parse failure.
+        assert!(reverse_flow::Token::parse(&sample_token(0xBEEF, 1)).is_ok());
+        assert!(reverse_flow::Token::parse(&sample_token(0xBEEF, 999)).is_ok());
+        // But a token with no authenticator at all is malformed regardless.
+        assert!(reverse_flow::Token::parse(&sample_token(0xBEEF, 0)).is_err());
+    }
+
+    #[test]
+    fn a_truncated_token_does_not_panic() {
+        let full = sample_token(0x0001, 48);
+        for len in 0..full.len() {
+            assert!(reverse_flow::Token::parse(&full[..len]).is_err());
+        }
+    }
+
+    #[test]
+    fn token_prefix_len_matches_the_rfc_9578_layout() {
+        // uint16 token_type + nonce[32] + challenge_digest[32] + token_key_id[32]
+        assert_eq!(reverse_flow::Token::PREFIX_LEN, 98);
+        assert_eq!(reverse_flow::authenticator_len(0x0001), Some(48));
+        assert_eq!(reverse_flow::authenticator_len(0x0002), Some(256));
+        assert_eq!(reverse_flow::authenticator_len(0x0005), Some(64));
+        assert_eq!(reverse_flow::authenticator_len(0x0000), None);
     }
 }

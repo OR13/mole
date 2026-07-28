@@ -26,8 +26,8 @@ Legend: ✅ implemented · 🟡 partial, see note · ⬜ structures only, semant
 | 4.2.3 | Differences from IHAT | 📄 | Scarcity rationale. |
 | 5 | Credential Protocols | ✅ | `credential::{CredentialRequest, CredentialResponse}`, including the rule that type `0x0001` carries an empty `endorsement_presentation`. |
 | 5.1 | ACT | ⬜ | `credential::act` has `IssuanceRequest`, `IssuanceResponse`, `PresentationAndUpdate`, `Update`. `Challenge` is an opaque passthrough because the draft says its "contents are not yet defined". Spend/refund need `draft-schlesinger-cfrg-act`. |
-| 5.2 | Privacy Pass Reverse Flow | ⬜ | `credential::reverse_flow`. Empty `Challenge`; `PresentationAndUpdate`; `Update` (empty = out of credentials). No `IssuanceRequest`/`IssuanceResponse` wrappers, deliberately — the draft says those fields carry raw RFC 9578 `TokenRequest`/`TokenResponse`. |
-| 5.2.2 | Presentation and Update | ✅ | The constant-digest and single-use-nonce semantics are `moderator::NonceStore`. |
+| 5.2 | Privacy Pass Reverse Flow | ✅ | `credential::reverse_flow`. Empty `Challenge`; `PresentationAndUpdate`; `Update` (empty = out of credentials). No `IssuanceRequest`/`IssuanceResponse` wrappers, deliberately — the draft says those fields carry raw RFC 9578 `TokenRequest`/`TokenResponse`. `reverse_flow::Token` parses the one RFC 9578 structure a Moderator must read. Exercised end to end against `privacypass` in `interop/`. |
+| 5.2.2 | Presentation and Update | 🟡 | Single-use-nonce semantics are `moderator::NonceStore`, enforced over `reverse_flow::Token`'s parsed nonce. **The constant-digest MUST is unsatisfiable as written** — it cross-references §3.3, but the token's `challenge_digest` is computed by RFC 9578 over an RFC 9577 `TokenChallenge`, which is never empty ([#16]). This crate takes the workable reading: one fixed `TokenChallenge` per Moderator. |
 | 5.2.3 | Limitations | 📄 | Device binding is an open problem upstream. |
 | 5.3 | Budget Privacy Pass | ⬜ | `credential::budget`. `Challenge { uint64 amount }`, `PresentationAndUpdate` (≥1 token enforced), `Update`. Batched issuance needs `draft-ietf-privacypass-batched-tokens`. |
 | 6 | Key Rotation and Discovery | ❌ | The draft section is literally `TODO.` with four open questions (JWKS vs Privacy Pass directory, rotation, key identifiers, config validation). Nothing to implement yet. |
@@ -148,3 +148,4 @@ them:
 [#9]: https://github.com/OR13/mole/issues/9
 [#11]: https://github.com/OR13/mole/issues/11
 [#13]: https://github.com/OR13/mole/issues/13
+[#16]: https://github.com/OR13/mole/issues/16
