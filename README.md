@@ -1,7 +1,11 @@
-# mole
+# mole-exp
 
-A Rust implementation of **MoLE** — Moderation of unLinkable Endorsements — covering
-the parts that the IETF drafts actually specify.
+An experimental Rust implementation of **MoLE** — Moderation of unLinkable
+Endorsements — covering the parts that the IETF drafts actually specify, plus an
+explicitly-guessed IHAT profile that is not interoperable with anything.
+
+Not published to crates.io, and `publish = false` in the manifest. The `-exp`
+suffix is load-bearing.
 
 [![CI](https://github.com/OR13/mole/actions/workflows/ci.yml/badge.svg)](https://github.com/OR13/mole/actions/workflows/ci.yml)
 
@@ -14,10 +18,10 @@ from Google, Mozilla, and Cloudflare.
 
 ## ⚠️ Read this before you use it
 
-**This crate contains no working cryptography, and that is not an oversight.**
+**The core of this crate contains no cryptography, and that is not an oversight.**
 
 The protocols draft specifies IHAT's message *structures* and then defers every
-cryptographic operation to a companion document that does not exist yet:
+cryptographic operation to a companion document:
 
 > The cryptographic operations, and the contents of every message body, are
 > defined in [CRYPTO]. Until that document is complete, bodies in this section are
@@ -25,21 +29,51 @@ cryptographic operation to a companion document that does not exist yet:
 >
 > — [§4.1, `draft-jms-mole-protocols-00`](https://datatracker.ietf.org/doc/draft-jms-mole-protocols/)
 
-`[CRYPTO]` ("MoLE Cryptography") is cited with no date and is not on the
-Datatracker. The same draft notes that "IHAT is a placeholder name," that the two
+### Where `[CRYPTO]` actually stands
+
+`[CRYPTO]` ("MoLE Cryptography") is cited in `-protocols-00` with no date. Since
+that draft was published it **has been written**:
+[`draft-authors-mole-crypto.md`](https://github.com/Moderation-of-unLinkable-Endorsements/internet-drafts/blob/main/draft-authors-mole-crypto.md)
+landed upstream on 15 July 2026 (PR #38, closing issue #31). It is **not** on the
+IETF Datatracker — `draft-authors-mole-crypto` returns 404 — and it is not
+submitted.
+
+It is also not implementable as an interoperable specification. It runs about fifty
+lines of cryptographic content in prose, and it:
+
+- names no group (the protocols draft's `Point[33]` implies a SEC1 256-bit curve;
+  the ACT draft, overlapping authors, uses ristretto255 at 32 bytes)
+- names no hash — `H` is "a hash function whose output length is sufficiently long"
+- gives no hash-to-curve suite and no domain separation tag
+- declares TLS notation in its Conventions section and then defines **zero** structures
+- uses `C'` before defining it, and leaves the Pedersen generator undefined
+- defers the OR proof to "sigma stacking" — PR #39, "Add more text to try to define
+  proof", is still open
+- publishes no test vectors
+
+The same protocols draft notes that "IHAT is a placeholder name," that the two
 grant exchanges still need a correlation mechanism, and that the protocols "are not
 final. Some may be removed, others added." The registry values are labelled
 candidates, not assignments.
 
-So what you get here is everything the drafts *do* pin down — the wire format, the
-HTTP carriage, challenge binding, the registries and greasing rules, and the
+So the core of this crate is everything the drafts *do* pin down — the wire format,
+the HTTP carriage, challenge binding, the registries and greasing rules, and the
 Moderator's replay state machine — with the cryptography expressed as the trait
-boundary a future `[CRYPTO]` implementation plugs into. Nothing in this crate
-invents a scheme to fill that gap.
+boundary in `src/crypto.rs`. Nothing in the default build invents a scheme.
 
-For running the flow end to end there is `crypto::insecure_mock`, behind an
-off-by-default feature. It provides no blindness, no issuer hiding, no public
-verifiability, and no unlinkability. It is a test fixture. Do not deploy it.
+### Two off-by-default stand-ins
+
+| Feature | What it is |
+|---|---|
+| `insecure-mock` | Fakes the *interface* so the encoding and state-machine layers can be tested end to end. No blindness, no issuer hiding, no public verifiability, no unlinkability. A test fixture. |
+| `exp-ihat` | Implements the *construction* from the upstream crypto draft, with all ten unspecified parameters guessed. Blindness, issuer hiding, public verifiability and unlinkability are real. Interoperability is not. |
+
+Neither is deployable. `exp-ihat` is the more dangerous of the two precisely
+because it works: it produces valid-looking endorsements under parameters this
+crate invented, against a construction with no security proof and no public
+cryptanalysis. Every guess is inventoried in
+[`EXP-IHAT-PROFILE.md`](EXP-IHAT-PROFILE.md) and filed as an open issue
+([#13](https://github.com/OR13/mole/issues/13) indexes them).
 
 ## What is implemented
 
@@ -55,7 +89,7 @@ verifiability, and no unlinkability. It is a test fixture. Do not deploy it.
 | Greasing: value selection, and grease-as-unknown on the Moderator | ✅ |
 | Epoch nullifier store, single-use enforcement, token nonce replay | ✅ |
 | 200/401/403 challenge semantics | ✅ |
-| IHAT cryptography | ❌ `[CRYPTO]` unpublished — trait only |
+| IHAT cryptography | 🟡 trait boundary; `exp-ihat` implements it under guessed parameters |
 | Longfellow proving/verifying | ❌ needs `draft-google-cfrg-libzk` + circuit |
 | ACT spend/refund | ❌ needs `draft-schlesinger-cfrg-act` |
 | Privacy Pass issuance (VOPRF, batched tokens) | ❌ needs RFC 9578 impl |
@@ -66,12 +100,16 @@ does with it, including the drafts' own open questions.
 
 ## Usage
 
+Not on crates.io. Take it by path or git if you want to experiment:
+
 ```toml
 [dependencies]
-mole = "0.1"
+mole-exp = { git = "https://github.com/OR13/mole" }
 ```
 
-Two dependencies: `sha2` and `base64`. `#![no_std]` with `alloc`; `forbid(unsafe_code)`.
+The library is still `mole` to import. Two dependencies in the default build,
+`sha2` and `base64`; `exp-ihat` adds `curve25519-dalek`. `#![no_std]` with `alloc`
+throughout, including the profile; `forbid(unsafe_code)`.
 
 ```rust
 use mole::binding::ChallengeDigest;
@@ -131,15 +169,22 @@ That is `moderator::NonceStore`, kept separate from the epoch `NullifierStore`.
 ## Tests
 
 ```
-cargo test --all-features    # 88 tests
+cargo test --all-features                        # 100 tests
 cargo clippy --all-features --all-targets
-cargo build --no-default-features   # no_std
+RUSTDOCFLAGS="-D warnings" cargo doc --all-features --no-deps
+cargo build --no-default-features                # no_std
 ```
+
+`cargo doc` is part of the check, not an afterthought: the docs quote the drafts
+constantly, and a bracketed citation like `[ACT]` is a broken intra-doc link that
+only rustdoc will catch.
 
 `tests/wire_vectors.rs` holds byte-exact hex vectors — the drafts publish none, so
 these are this crate's, offered for cross-implementation checking.
 `tests/appendix_a_flow.rs` drives the complete exchange from Appendix A of the
-protocols draft.
+protocols draft. `tests/exp_ihat_profile.rs` exercises the experimental profile;
+there are deliberately no wire vectors for it, because any vectors would encode
+this crate's guesses as though they were the specification.
 
 ## Drafts tracked
 
@@ -149,6 +194,12 @@ Jackson (Mozilla), and Thibault Meunier (Cloudflare):
 - [`draft-jms-mole-architecture-00`](https://datatracker.ietf.org/doc/draft-jms-mole-architecture/)
 - [`draft-jms-mole-protocols-00`](https://datatracker.ietf.org/doc/draft-jms-mole-protocols/)
 - [`draft-jms-mole-http-transport-00`](https://datatracker.ietf.org/doc/draft-jms-mole-http-transport/)
+
+Plus, for the `exp-ihat` profile only,
+[`draft-authors-mole-crypto.md`](https://github.com/Moderation-of-unLinkable-Endorsements/internet-drafts/blob/main/draft-authors-mole-crypto.md)
+— repository `main` as of 28 July 2026. It has no Datatracker entry and no revision
+number, so there is no stable identifier to track it by; the profile is pinned to a
+reading of the file, not to a published draft.
 
 Upstream source: [Moderation-of-unLinkable-Endorsements/internet-drafts](https://github.com/Moderation-of-unLinkable-Endorsements/internet-drafts).
 

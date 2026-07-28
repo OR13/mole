@@ -1,20 +1,29 @@
 [package]
-name = "mole"
+name = "mole-exp"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.75"
 license = "MIT"
-description = "Wire format, HTTP transport, and Moderator state machine for Moderation of unLinkable Endorsements (MoLE), per draft-jms-mole-{architecture,protocols,http-transport}-00"
+description = "EXPERIMENTAL. Wire format, HTTP transport, and Moderator state machine for Moderation of unLinkable Endorsements (MoLE), per draft-jms-mole-{architecture,protocols,http-transport}-00, plus an explicitly-guessed IHAT profile that is not interoperable with anything"
 repository = "https://github.com/OR13/mole"
-documentation = "https://docs.rs/mole"
-readme = "README.md"
+publish = false
 keywords = ["mole", "privacypass", "unlinkable", "ietf", "tokens"]
 categories = ["cryptography", "encoding", "network-programming"]
 exclude = ["/.github"]
 
+[lib]
+name = "mole"
+
 [dependencies]
 sha2 = { version = "0.10", default-features = false }
 base64 = { version = "0.22", default-features = false, features = ["alloc"] }
+
+# Only for the `exp-ihat` profile. Pinned to the 4.x line because 5.x requires
+# Rust 1.85 and this crate's MSRV is 1.75.
+curve25519-dalek = { version = "4.1.3", default-features = false, features = [
+    "alloc",
+    "precomputed-tables",
+], optional = true }
 
 [features]
 default = ["std"]
@@ -25,6 +34,13 @@ std = []
 # exercised in tests. It provides NO unlinkability, NO issuer hiding, and NO
 # blindness. Never enable this outside tests. See README.md.
 insecure-mock = []
+
+# Enables `crypto::exp_ihat`, an implementation of the IHAT construction from the
+# upstream `draft-authors-mole-crypto.md` with every unspecified parameter
+# GUESSED. It is not interoperable with any other implementation, has no test
+# vectors to validate against, and implements a construction that is still under
+# active revision by its authors. See `EXP-IHAT-PROFILE.md`.
+exp-ihat = ["dep:curve25519-dalek"]
 
 [lints.rust]
 missing_docs = "warn"

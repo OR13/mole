@@ -1,5 +1,11 @@
-//! **INSECURE.** A stand-in for the unpublished `[CRYPTO]` document, so that the
-//! message flow can be exercised end to end.
+//! **INSECURE.** A stand-in for `[CRYPTO]`, so that the message flow can be
+//! exercised end to end.
+//!
+//! For an implementation of the actual construction — real blinding, real issuer
+//! hiding, real public verifiability, but with every unspecified parameter guessed
+//! — see `crypto::exp_ihat` behind the `exp-ihat` feature. This module is the
+//! cheaper fixture and remains the right one for testing the encoding and
+//! state-machine layers, because it has no cryptographic cost.
 //!
 //! # This is not IHAT and provides no security
 //!

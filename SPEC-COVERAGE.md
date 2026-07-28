@@ -18,10 +18,10 @@ Legend: ✅ implemented · 🟡 partial, see note · ⬜ structures only, semant
 | 3.2 | Greasing | ✅ | `client::grease_presentation` picks from the 16 reserved values with a random body; `client::choose_presentation` also declines optional challenges. `moderator::dispatch` cannot special-case grease. |
 | 3.3 | Challenge Binding | ✅ | `binding::ChallengeDigest`. SHA-256 over the TLS-presentation octets; `from_base64url` decodes before hashing. |
 | 4 | Endorsement Protocols | ✅ | `endorsement::{EndorsementRequest, EndorsementResponse}` + both media type constants. |
-| 4.1 | IHAT | ⬜ | `endorsement::ihat` has `Challenge` (ordered `Point keys<V>`) and `Presentation`. All crypto is `crypto::{IhatAnchor, IhatClient, IhatVerifier}` — `[CRYPTO]` is unpublished. |
+| 4.1 | IHAT | 🟡 | `endorsement::ihat` has `Challenge` (ordered `Point keys<V>`) and `Presentation`. Crypto is the trait boundary `crypto::{IhatAnchor, IhatClient, IhatVerifier}`; `crypto::exp_ihat` implements it under guessed parameters (`EXP-IHAT-PROFILE.md`). `[CRYPTO]` exists upstream but is unsubmitted and not interoperably specified. |
 | 4.1.1 | Configuration | 🟡 | `pkA` and `endorsement_context` are trait/API parameters. There is no config-document parser because §6 does not define one. |
-| 4.1.2 | Grant | ⬜ | Two exchanges, `Prepare`/`Sign`/`RequestProof`/`Prove`/`Finalize` as trait methods. `finalize` takes state **by value**, enforcing "MUST NOT retry with the same state." The draft's open TODO on correlating the two exchanges is unresolved upstream. |
-| 4.1.3 | Redemption | ✅ | `moderator::Moderator::redeem` runs the checks in order: verify, epoch, nullifier freshness. Key order is preserved by `ihat::Challenge`. |
+| 4.1.2 | Grant | 🟡 | Two exchanges, `Prepare`/`Sign`/`RequestProof`/`Prove`/`Finalize` as trait methods, implemented by `exp_ihat`. `finalize` takes state **by value**, enforcing "MUST NOT retry with the same state." The draft's open TODO on correlating the two exchanges is unresolved upstream ([#11]). The draft also fails to require the *Anchor* to use fresh per-session nonces, which key recovery depends on ([#9]). |
+| 4.1.3 | Redemption | ✅ | `moderator::Moderator::redeem` runs the checks in order: verify, epoch, nullifier freshness. Key order is preserved by `ihat::Challenge`, and `exp_ihat`'s OR proof matches branches to keys by position as required. |
 | 4.2 | Longfellow | ⬜ | `endorsement::longfellow` has the empty `Challenge` and the `Presentation` (`circuit_id`, `nullifier`, `proof`). Proving/verifying is `crypto::LongfellowVerifier`; needs `draft-google-cfrg-libzk` and an out-of-band circuit. |
 | 4.2.3 | Differences from IHAT | 📄 | Scarcity rationale. |
 | 5 | Credential Protocols | ✅ | `credential::{CredentialRequest, CredentialResponse}`, including the rule that type `0x0001` carries an empty `endorsement_presentation`. |
@@ -72,23 +72,44 @@ protocols draft, which is unwritten.
 
 ## Deliberate deviations
 
-None. Where the drafts are silent this crate stops rather than guessing, and every
-such stop is a row above. Two choices are this crate's own and are not
-specification requirements:
+In the default build, none. Where the drafts are silent the core crate stops rather
+than guessing, and every such stop is a row above. Two choices are this crate's own
+and are not specification requirements:
 
 1. **`GreasePolicy` default rates** (5%). The draft says "some non-trivial
    probability" without fixing a value.
 2. **The wire vectors** in `tests/wire_vectors.rs`. The drafts publish none.
+
+**The `exp-ihat` feature is the exception, and it is a large one.** It guesses ten
+parameters the crypto draft leaves open — group, hash, DSTs, transcript encodings,
+the Pedersen generator, the OR-proof construction, the definition of `m`, and where
+`challenge_digest` binds. It is off by default, `publish = false`, and every guess
+is an open issue indexed by [#13]. See `EXP-IHAT-PROFILE.md`. Nothing in that
+profile should be read as a claim about what MoLE specifies.
 
 ## Things the drafts leave open
 
 Collected here because they are the interesting parts, and an implementer will hit
 them:
 
-- `[CRYPTO]` does not exist, so IHAT cannot be implemented at all.
+- `[CRYPTO]` now exists upstream as `draft-authors-mole-crypto.md` (merged 15 July
+  2026, PR #38) but is **not** on the Datatracker and is not an interoperable
+  specification: no group, no hash, no DSTs, no wire structures, no test vectors,
+  and PR #39 is still open to "try to define proof". IHAT can be *implemented* —
+  `crypto::exp_ihat` does — but not interoperably, and not without inventing ten
+  parameters ([#13]).
 - IHAT's two grant exchanges have no defined correlation mechanism — the draft
   offers "either `[CRYPTO]` adds a session identifier … or this document mandates
-  connection reuse" and picks neither.
+  connection reuse" and picks neither ([#11]). This is the sharpest gap, and it is
+  now time-sensitive: the crypto draft's two-round issuance is exactly where a
+  session identifier would live, and it is being edited.
+- The drafts never require the **Anchor** to use fresh per-session nonces. Reuse of
+  `t'` and `a'` across two grants recovers the Anchor's secret key by subtraction,
+  since `a'` is sent to the Client in the clear ([#9]). The protocols draft
+  constrains only the Client's state reuse.
+- The group is ambiguous across drafts: `Point[33]` implies a SEC1 256-bit curve,
+  while `draft-schlesinger-cfrg-act-01` uses 32-byte ristretto255 and upstream
+  issue #37 folds ACT into the crypto draft ([#1]).
 - ACT's `Challenge` must express a predicate and a charged amount; its contents are
   undefined.
 - Reverse flow has no device binding, so an update is not provably bound to the
@@ -98,3 +119,8 @@ them:
 - Anchor-set verification — how a Client confirms the accepted Anchors are real
   rather than padding invented by the Moderator to shrink the anonymity set — is
   listed as a privacy consideration to be written.
+
+[#1]: https://github.com/OR13/mole/issues/1
+[#9]: https://github.com/OR13/mole/issues/9
+[#11]: https://github.com/OR13/mole/issues/11
+[#13]: https://github.com/OR13/mole/issues/13

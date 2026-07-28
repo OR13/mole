@@ -11,10 +11,17 @@
 //! > below.
 //!
 //! `[CRYPTO]` ("MoLE Cryptography", `draft-authors-mole-crypto`) is cited with no
-//! date and is not published on the IETF Datatracker as of
-//! `draft-jms-mole-protocols-00`. The draft additionally notes that "IHAT is a
-//! placeholder name" and that the two grant exchanges still need a correlation
-//! mechanism.
+//! date in `draft-jms-mole-protocols-00`. It has since been written — the file
+//! landed in the upstream repository on 15 July 2026 — but it is not on the IETF
+//! Datatracker, is not submitted, and does not specify enough to implement
+//! interoperably: no group, no hash, no domain separation tags, no wire structures,
+//! no test vectors, and an open PR to "try to define proof". The draft additionally
+//! notes that "IHAT is a placeholder name" and that the two grant exchanges still
+//! need a correlation mechanism.
+//!
+//! `crypto::exp_ihat` (feature `exp-ihat`) implements the construction anyway, by
+//! guessing all of the above. It is not interoperable with anything and exists to
+//! find out what implementing IHAT requires.
 //!
 //! Longfellow (Section 4.2) similarly requires the proving system of
 //! `draft-google-cfrg-libzk` plus an out-of-band circuit, and ACT (Section 5.1)
@@ -149,5 +156,7 @@ pub trait LongfellowVerifier {
     ) -> Result<VerifiedEndorsement>;
 }
 
+#[cfg(feature = "exp-ihat")]
+pub mod exp_ihat;
 #[cfg(feature = "insecure-mock")]
 pub mod insecure_mock;

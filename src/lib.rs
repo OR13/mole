@@ -25,24 +25,35 @@
 //!
 //! ## What is NOT implemented, and why
 //!
-//! **No cryptography.** This is the load-bearing caveat. Section 4.1 of the
-//! protocols draft specifies IHAT's message structures and then defers every
-//! cryptographic operation to a `[CRYPTO]` document that does not exist yet:
+//! **No cryptography in the default build.** This is the load-bearing caveat.
+//! Section 4.1 of the protocols draft specifies IHAT's message structures and then
+//! defers every cryptographic operation to a `[CRYPTO]` document:
 //!
 //! > The cryptographic operations, and the contents of every message body, are
 //! > defined in \[CRYPTO\]. Until that document is complete, bodies in this
 //! > section are opaque byte strings produced and consumed by the functions named
 //! > below.
 //!
+//! `[CRYPTO]` has since been written — `draft-authors-mole-crypto.md` landed in the
+//! upstream repository on 15 July 2026 — but it is not on the IETF Datatracker and
+//! is not an interoperable specification: it names no group, no hash, and no domain
+//! separation tags, declares TLS notation without defining a single structure, and
+//! publishes no test vectors.
+//!
 //! The other schemes are likewise external: Longfellow needs
 //! `draft-google-cfrg-libzk` plus an out-of-band circuit, ACT needs
 //! `draft-schlesinger-cfrg-act`, and the Privacy Pass credential types need
 //! RFC 9578 issuance. So the cryptographic surface here is the trait boundary in
-//! [`crypto`], and nothing in this crate invents a scheme to fill it.
+//! [`crypto`], and the default build invents no scheme to fill it.
 //!
-//! For running the flow end to end there is [`crypto::insecure_mock`], behind the
-//! off-by-default `insecure-mock` feature. It is deliberately and thoroughly
-//! insecure; read its module documentation before touching it.
+//! Two off-by-default features do fill it, neither deployable:
+//!
+//! * `insecure-mock` — [`crypto::insecure_mock`] fakes the *interface* so the
+//!   encoding and state-machine layers can be driven end to end. Deliberately and
+//!   thoroughly insecure; read its module documentation before touching it.
+//! * `exp-ihat` — `crypto::exp_ihat` implements the *construction* from the upstream
+//!   crypto draft with all ten unspecified parameters guessed. The security
+//!   properties are real; interoperability is not. See `EXP-IHAT-PROFILE.md`.
 //!
 //! ## Example: a Moderator challenge, and a Client answering it
 //!
