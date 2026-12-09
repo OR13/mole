@@ -1,0 +1,16 @@
+# Optional interop-only crate; keeps both upstream EC-IHAT revisions out of the core.
+[workspace]
+resolver = "3"
+
+[package]
+name = "mole-guac-interop"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+
+[dev-dependencies]
+guac = { git = "https://github.com/cloudflareresearch/guac", rev = "e8d3247e849fb09a0b4125cc47b06a510a133c44" }
+mole = { package = "mole-exp", path = "../.." }
+mole-ec-ihat = { path = "../../ec-ihat" }
+sha2 = "0.10"
