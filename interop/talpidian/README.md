@@ -3,11 +3,18 @@
 The pinned peer is [Talpidian 7a9f9ce](https://github.com/ekovac/talpidian-e2e/tree/7a9f9ce3d516b36d6ad28f490dbfcaca5587a67e).
 Its own lockfile pins EC-IHAT at 4ec48b3; the MoLE adapter pins 424d1c8.
 Both directions issue a batch and use a resulting endorsement. The
-Talpidian Anchor serves HTTPS on 127.0.0.1 with a disposable CA and
-its own local test authentication flow. The Talpidian Moderator uses its
-native API and an in-memory database. The reverse direction uses
-Talpidian's wire codecs and its pinned EC-IHAT client, not its full CLI.
-The peer supplies EC-ACT; the MoLE library only carries that payload.
+mixed client uses MoLE's EC-IHAT adapter and HTTP framing, plus the peer's
+EC-ACT code. The unmodified Talpidian Anchor and Moderator serve HTTPS on
+loopback with a disposable CA. The test redeems an endorsement, issues an
+EC-ACT credential, presents it to reach a protected local origin, and
+checks immediate credential replacement. It drops one update, restarts the
+Moderator with its SQLite database, then recovers and spends the replacement;
+the origin counter verifies recovery did not forward another request.
+It does not use Talpidian's held-update or Mole-Session extension.
+
+The reverse direction uses Talpidian's wire codecs and its pinned EC-IHAT
+client against MoLE's library, not a second HTTPS deployment. The test
+does not cover lost grant or issuance responses or crash durability.
 
 From the MoLE repository root (Rust 1.95+, SQLite development libraries):
 

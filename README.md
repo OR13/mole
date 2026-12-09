@@ -264,3 +264,7 @@ draft authors, their employers, or the IETF.
 ## License
 
 MIT
+
+## Bounded development iterations
+
+See [the local Ahu workflow](.ahu/README.md) for a frozen proposal/review run. It is not a test of the protocol or permission to publish.
