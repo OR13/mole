@@ -725,10 +725,12 @@ mod tests {
         };
         let wire = u.to_wire().unwrap();
         assert_eq!(wire, vec![0x00]);
-        assert!(reverse_flow::Update::from_wire(&wire)
-            .unwrap()
-            .token_response
-            .is_empty());
+        assert_eq!(
+            reverse_flow::Update::from_wire(&wire)
+                .unwrap()
+                .token_response,
+            [] as [u8; 0]
+        );
     }
 
     fn sample_token(token_type: u16, nk: usize) -> Vec<u8> {

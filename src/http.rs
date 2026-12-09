@@ -400,8 +400,11 @@ mod tests {
 
     #[test]
     fn no_mole_challenge_yields_empty() {
-        assert!(parse_www_authenticate("Basic realm=\"x\"").is_empty());
-        assert!(parse_www_authenticate("").is_empty());
+        assert_eq!(
+            parse_www_authenticate("Basic realm=\"x\""),
+            [] as [MoleChallenge; 0]
+        );
+        assert_eq!(parse_www_authenticate(""), [] as [MoleChallenge; 0]);
     }
 
     #[test]
