@@ -116,6 +116,7 @@ pub mod client;
 pub mod codec;
 pub mod credential;
 pub mod crypto;
+pub mod ec_ihat_draft01;
 pub mod endorsement;
 pub mod error;
 pub mod http;

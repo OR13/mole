@@ -70,6 +70,21 @@ jobs:
       - name: Cross-verify with ihat-rs, and run Appendix A end to end
         run: cargo test --manifest-path interop/Cargo.toml
 
+  current-ec-ihat:
+    name: Draft-01 EC-IHAT interoperability
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ec-ihat
+      - run: cargo fmt --manifest-path ec-ihat/Cargo.toml --all --check
+      - run: cargo clippy --manifest-path ec-ihat/Cargo.toml --locked --all-targets -- -D warnings
+      - run: cargo test --manifest-path ec-ihat/Cargo.toml --locked
+
   msrv:
     name: MSRV (1.75)
     runs-on: ubuntu-latest

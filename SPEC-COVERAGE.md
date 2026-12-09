@@ -67,6 +67,14 @@ the cryptography is external.
 | 7 | Security Considerations | 📄 | `TODO` upstream. HTTPS is a deployment requirement, not a crate one. |
 | 8 | IANA Considerations | ✅ | Scheme name and `Mole-Credential` field name are `http::{SCHEME, MOLE_CREDENTIAL_HEADER}`. |
 
+## draft-jms-mole-protocols-01 (EC-IHAT only)
+
+[§§4.1 and 4.4](https://www.ietf.org/archive/id/draft-jms-mole-protocols-01.html#section-4.4):
+`ec_ihat_draft01` implements the P256-SHA256 batch wire structures, and the
+separate `ec-ihat/` package runs grant and redemption using pinned upstream
+EC-IHAT. The tests exercise both directions against direct upstream roles. No
+server, durable grant/replay storage, Credential issuance, or EC-ACT is supplied.
+
 ## draft-jms-mole-http-transport-01 (framing only)
 
 Pinned to the [published individual draft](https://www.ietf.org/archive/id/draft-jms-mole-http-transport-01.html).

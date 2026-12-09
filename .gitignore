@@ -6,4 +6,5 @@
 .idea/
 .vscode/
 /interop/target
+/ec-ihat/target
 /.git-worktrees

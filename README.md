@@ -150,6 +150,14 @@ and enforce the transport's status, caching, CORS, and redirect rules. The
 legacy `mole::http` API and draft-00 protocol remain unchanged. There is no
 automatic fallback between revisions.
 
+## Opt-in draft-01 EC-IHAT exchange
+
+The separate [`ec-ihat/`](ec-ihat/README.md) package uses the current upstream
+P256-SHA256 implementation for draft-01 grant and redemption. Local tests
+exercise both directions against direct upstream roles. This does not replace
+`exp-ihat`, implement EC-ACT or credential issuance, or provide a server.
+The companion uses a newer Rust toolchain; the core keeps Rust 1.75 and no_std.
+
 ## Details worth knowing
 
 A few places where the drafts are easy to misread, and which this crate tests

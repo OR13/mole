@@ -10,6 +10,11 @@ over NIST P-256, aligned byte-for-byte with
 [`ihat-rs`](https://github.com/Moderation-of-unLinkable-Endorsements/ihat-rs) —
 published in the MoLE org by Samuel Schlesinger, one of the draft authors.
 
+This is the **legacy draft-00** profile. Its interoperability tests use
+historical `ihat-rs` revision `38673f1`, not the current repository that the old
+URL redirects to. The newer EC-IHAT grant and redemption adapter is in
+[`ec-ihat/`](ec-ihat/README.md); it is not wire-compatible with this profile.
+
 ## It follows code, not prose
 
 This is the profile's central decision. The crypto draft

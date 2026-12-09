@@ -1,0 +1,25 @@
+# Deliberately detached: current upstream uses edition 2024 / Rust 1.87+.
+# This must not affect the root package's Rust 1.75 or no_std builds.
+[workspace]
+resolver = "3"
+
+[package]
+name = "mole-ec-ihat"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.87"
+license = "MIT"
+publish = false
+
+[dependencies]
+mole = { package = "mole-exp", path = "..", default-features = false }
+ec-ihat = { git = "https://github.com/Moderation-of-unLinkable-Endorsements/mole-p256-rs", rev = "424d1c8ee0cf64c597f92a51d0c3fe6b22f28411" }
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+missing_errors_doc = "allow"
