@@ -37,7 +37,7 @@ privacypass, Cloudflare's TypeScript library, Go
 and Apple's [Swift PrivacyPass](https://github.com/apple/pir-service-example/tree/00d107f46d587a889f0d5555034c02b8a71e2bdb).
 Each test verifies the first token and finalizes and verifies a fresh
 replacement. The Rust issuer path also checks rejection of a second use in
-its in-memory nonce store. No Cloudflare Go library or patch is involved.
+its in-memory nonce store. The Go peer uses kasper.
 
 Use the scratch directory and pinned TypeScript checkout from the P-384
 setup above, and install Go 1.27 or newer. Generate disposable fixture keys:

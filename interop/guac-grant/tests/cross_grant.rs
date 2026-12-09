@@ -169,6 +169,11 @@ fn guac_client_grants_with_mole_anchor() {
 
     // The same proof produced after the crossed grant works at Guac's own
     // Moderator. This checks that the endorsement was usable, not just decoded.
+    println!(
+        "MoLE verifier accepted Guac redemption: {} (scratch raw-digest trial: {}).",
+        raw_trial(),
+        raw_trial()
+    );
     let response = moderator
         .issue(&MemoryStore::default(), &request, 8, 0)
         .unwrap();
@@ -267,8 +272,10 @@ fn mole_client_grants_with_guac_anchor() {
         .unwrap();
     let result = moderator.issue(&MemoryStore::default(), &crossed, 8, 0);
     if raw_trial() {
+        println!("Trial: Guac accepts MoLE redemption with the draft-01 digest.");
         assert_eq!(stock_pending.finish(&result.unwrap()).unwrap().balance(), 8);
     } else {
+        println!("Stock: Guac rejects MoLE redemption; native control accepted.");
         assert!(
             matches!(result, Err(guac::Error::Endorsement(_))),
             "{result:?}"

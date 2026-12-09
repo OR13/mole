@@ -3,6 +3,15 @@
 Section-by-section map of the draft-00 baseline (6 July 2026), with
 separate sections below for opt-in draft-01 HTTP framing and EC-IHAT.
 
+The draft-00 findings below about challenge binding ([#8](https://github.com/OR13/mole/issues/8)),
+correlation ([#11](https://github.com/OR13/mole/issues/11)), and the Privacy Pass
+challenge ([#16](https://github.com/OR13/mole/issues/16)) describe the legacy
+profile. Draft-01 defines a session identifier, decoded redemption challenge
+hash, and a per-key Privacy Pass TokenChallenge. See the
+[interop matrix](interop/TEST-MATRIX.md) for what those newer paths have
+actually demonstrated. The current Guac interop finding is tracked separately
+in [#17](https://github.com/OR13/mole/issues/17).
+
 Legend: ✅ implemented · 🟡 partial, see note · ⬜ structures only, cryptography out of
 scope · 📄 informative, nothing to implement · ⛔ unspecified upstream, nothing to
 implement yet
