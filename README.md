@@ -121,6 +121,35 @@ let digest = ChallengeDigest::new(&parsed[0].challenge_octets()?);
 # Ok::<(), mole::Error>(())
 ```
 
+## Opt-in draft-01 HTTP framing
+
+The separate [`mole::http_draft01`](src/http_draft01.rs) module parses and
+writes the typed HTTP fields from
+[draft-jms-mole-http-transport-01 §§2–4 and 6](https://www.ietf.org/archive/id/draft-jms-mole-http-transport-01.html).
+The examples below use opaque synthetic payloads, not protocol credentials.
+
+```rust
+use mole::http_draft01::{Challenge, CredentialField, TypeId};
+
+let offered = Challenge::parse_list(r#"Mole challenge-0001="YQ""#);
+assert!(matches!(&offered[..], [Challenge::Credential(_)]));
+
+let pending_type = TypeId::new(1)?;
+let not_recorded = CredentialField::parse(&[], pending_type)?;
+let consumed = CredentialField::parse(&[r#"update-0001="""#], pending_type)?;
+assert!(not_recorded.is_none());
+assert!(matches!(consumed, Some(CredentialField::Update { replacement: None, .. })));
+# Ok::<(), mole::Error>(())
+```
+
+It also handles the grant request/response content types and the recovery
+authorization field. It does **not** run a client or server, validate
+type-specific payloads, implement recovery or replay state, or change any
+cryptography. Callers select a supported type, validate its entire payload,
+and enforce the transport's status, caching, CORS, and redirect rules. The
+legacy `mole::http` API and draft-00 protocol remain unchanged. There is no
+automatic fallback between revisions.
+
 ## Details worth knowing
 
 A few places where the drafts are easy to misread, and which this crate tests

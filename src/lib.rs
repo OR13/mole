@@ -13,6 +13,9 @@
 //! | [`draft-jms-mole-protocols-00`](https://datatracker.ietf.org/doc/draft-jms-mole-protocols/) | Message structures, registries, greasing, challenge binding |
 //! | [`draft-jms-mole-http-transport-00`](https://datatracker.ietf.org/doc/draft-jms-mole-http-transport/) | `optional<T>`, `<V>`, header carriage |
 //!
+//! The separate [`http_draft01`] module frames draft-01 HTTP messages without
+//! changing the draft-00 protocol, payload decoders, or state machine.
+//!
 //! ## The three roles
 //!
 //! * **Client** — holds Endorsements and Credentials.
@@ -116,6 +119,7 @@ pub mod crypto;
 pub mod endorsement;
 pub mod error;
 pub mod http;
+pub mod http_draft01;
 pub mod moderator;
 pub mod registry;
 pub mod transport;

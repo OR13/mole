@@ -67,6 +67,19 @@ the cryptography is external.
 | 7 | Security Considerations | 📄 | `TODO` upstream. HTTPS is a deployment requirement, not a crate one. |
 | 8 | IANA Considerations | ✅ | Scheme name and `Mole-Credential` field name are `http::{SCHEME, MOLE_CREDENTIAL_HEADER}`. |
 
+## draft-jms-mole-http-transport-01 (framing only)
+
+Pinned to the [published individual draft](https://www.ietf.org/archive/id/draft-jms-mole-http-transport-01.html).
+The standalone `http_draft01` module is not connected to the draft-00 state machine.
+
+| § | Covered | Out of scope |
+|---|---|---|
+| 2–3 | Canonical base64url; typed challenge and authorization frames; per-challenge list parsing; duplicate, ambiguous and malformed parameters | Registry selection and validation of complete type-specific payloads |
+| 4 | Single typed credential field, pending type match, absent field versus recorded consumption versus replacement | Pending exchange phase and HTTP status, cache and CORS policy |
+| 6.1 | Distinct grant request/response media types, required endorsement type | Grant POST, response status, type-specific body decode and redirect handling |
+| 6.2–6.4 | Redeem/issue, presentation and recovery header forms, not their side effects | Issue or present a credential, persist or replay a result, or execute a protected operation |
+| 5, 6.5 | — | Configuration discovery, HTTP status policy and full interoperability |
+
 ## draft-jms-mole-architecture-00
 
 Informative for this crate: it defines the roles and the required properties of
