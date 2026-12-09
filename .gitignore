@@ -8,3 +8,5 @@
 /interop/target
 /ec-ihat/target
 /.git-worktrees
+
+/.state/

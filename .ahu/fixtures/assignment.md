@@ -1,0 +1,1 @@
+Does the experimental IHAT feature ship in MoLE's default configuration? Propose a one-sentence documentation clarification only if the packet supports it. Do not assess the construction or implement anything.

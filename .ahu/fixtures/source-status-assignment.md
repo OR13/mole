@@ -1,0 +1,1 @@
+Can this checkout claim coverage of the latest published MoLE drafts or upstream cryptography? Propose a docs-only clarification, distinguishing checked baseline, newer published drafts, and reference implementation. Do not assess or implement any cryptography.
