@@ -1,9 +1,9 @@
 # mole-exp
 
 An experimental Rust implementation of **MoLE** — Moderation of unLinkable
-Endorsements — covering the parts that the IETF drafts actually specify, plus an
-IHAT profile that cross-verifies against the reference implementation the MoLE
-authors publish.
+Endorsements — with a draft-00 baseline and opt-in draft-01 HTTP framing and EC-IHAT
+components. See the [test matrix](interop/TEST-MATRIX.md) for the
+interoperability limits.
 
 Not published to crates.io, and `publish = false` in the manifest. The `-exp`
 suffix is load-bearing.
@@ -20,7 +20,7 @@ from Google, Mozilla, and Cloudflare.
 ## ⚠️ Read this before you use it
 
 **Nothing here is deployable.** The default build contains no cryptography, and the
-one cryptographic feature implements a construction that has not been audited.
+optional cryptographic profiles have not been audited.
 
 The protocols draft specifies IHAT's message *structures* and defers every
 cryptographic operation to a companion document:
@@ -191,9 +191,12 @@ That is `moderator::NonceStore`, kept separate from the epoch `NullifierStore`.
 
 ## Tests
 
+See the [interop test matrix](interop/TEST-MATRIX.md) for exercised peers and
+[the Privacy Pass runner](interop/PRIVACY-PASS-PEERS.md) for reproduction.
+
 ```
-cargo test --all-features                        # 111 tests
-cargo test --manifest-path interop/Cargo.toml     # 7 interop + end-to-end tests
+cargo test --locked --all-features
+cargo test --locked --manifest-path interop/Cargo.toml
 cargo clippy --all-features --all-targets
 RUSTDOCFLAGS="-D warnings" cargo doc --all-features --no-deps
 cargo build --no-default-features                # no_std
@@ -206,7 +209,7 @@ only rustdoc will catch.
 `tests/wire_vectors.rs` holds byte-exact hex vectors — the drafts publish none, so
 these are this crate's, offered for cross-implementation checking.
 `tests/appendix_a_flow.rs` drives the complete exchange from Appendix A of the
-protocols draft on real cryptography — the profile's actual grant messages carried
+protocols draft on real cryptography — the legacy profile's actual grant messages carried
 inside the actual `EndorsementRequest`/`EndorsementResponse` envelopes, redeemed
 through a real OR proof against a real accepted set. `tests/exp_ihat_profile.rs`
 exercises the profile in isolation.
@@ -223,21 +226,24 @@ under ours, and re-encoding is byte-identical. Since neither the drafts nor
 `ihat-rs` publish test vectors, that cross-check stands in for them, and it is
 stronger: it exercises both roles rather than fixed byte strings. It also holds the no-mocks end-to-end run, which needs
 `privacypass` — std-only, with an async issuer API. Keeping both out there is what
-lets the library stay `no_std` with two dependencies while still being demonstrably
-complete.
+lets the library stay `no_std` with two dependencies. These tests cover the
+exercised flows, not arbitrary deployments or every draft requirement.
 
 ## Drafts tracked
 
-All revision `-00`, published 6 July 2026, by Samuel Schlesinger (Google), Dennis
+The core baseline is revision `-00`, published 6 July 2026, by Samuel Schlesinger (Google), Dennis
 Jackson (Mozilla), and Thibault Meunier (Cloudflare):
 
 - [`draft-jms-mole-architecture-00`](https://datatracker.ietf.org/doc/draft-jms-mole-architecture/)
 - [`draft-jms-mole-protocols-00`](https://datatracker.ietf.org/doc/draft-jms-mole-protocols/)
 - [`draft-jms-mole-http-transport-00`](https://datatracker.ietf.org/doc/draft-jms-mole-http-transport/)
 
-For the `exp-ihat` profile the normative artifact is
-[`ihat-rs`](https://github.com/Moderation-of-unLinkable-Endorsements/ihat-rs)
-(pinned by revision in `interop/Cargo.toml`), not the prose. Where the two disagree
+The optional [HTTP codec](#opt-in-draft-01-http-framing) and
+[EC-IHAT adapter](ec-ihat/README.md) target their corresponding `-01` drafts.
+They do not by themselves implement all of draft-01.
+
+The legacy `exp-ihat` profile follows the historical [`ihat-rs` revision](https://github.com/Moderation-of-unLinkable-Endorsements/ihat-rs/tree/38673f12ab7ad215a5f3dbe703f893304323e393)
+pinned in `interop/Cargo.toml`. Where the two disagree
 — the issuance transcript, the Pedersen generator, point compression, the OR proof,
 the existence of `m` — the profile follows the code, because the code is executable
 and the draft is not.

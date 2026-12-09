@@ -27,6 +27,7 @@ description = "Cross-implementation and end-to-end tests for mole-exp that need 
 [dependencies]
 
 [dev-dependencies]
+hex = "0.4"
 mole = { package = "mole-exp", path = "..", features = ["exp-ihat"] }
 # Pinned to a revision so a change upstream shows up as a deliberate bump here
 # rather than as a mysterious CI failure.

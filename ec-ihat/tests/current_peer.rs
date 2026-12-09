@@ -4,6 +4,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use ec_ihat::backend::rustcrypto::RustCrypto as PeerBackend;
+
 use mole::ec_ihat_draft01::{GrantRequest, GrantResponses};
 use mole::http_draft01::{
     Authorization, Challenge, GrantContentType, GrantKind, TypeId, TypedPayload,
@@ -24,6 +26,27 @@ const UPSTREAM_DIGEST: [u8; 32] = [
 
 fn key(n: u8) -> AnchorSecretKey {
     AnchorSecretKey::from_seed(&[n; ec_ihat::SEED_LENGTH]).unwrap()
+}
+
+fn peer_key(n: u8) -> ec_ihat::SecretKey<PeerBackend> {
+    ec_ihat::SecretKey::from_seed(&[n; ec_ihat::SEED_LENGTH]).unwrap()
+}
+
+fn as_peer(key: &AnchorPublicKey) -> ec_ihat::PublicKey<PeerBackend> {
+    ec_ihat::PublicKey::from_bytes(&key.to_bytes()).unwrap()
+}
+
+fn as_local(key: &ec_ihat::PublicKey<PeerBackend>) -> AnchorPublicKey {
+    AnchorPublicKey::from_bytes(&key.to_bytes()).unwrap()
+}
+
+#[cfg(feature = "test-boringssl")]
+#[test]
+fn cross_backend_test_does_not_use_the_same_backend_twice() {
+    assert_ne!(
+        std::any::TypeId::of::<ec_ihat::DefaultBackend>(),
+        std::any::TypeId::of::<PeerBackend>(),
+    );
 }
 
 fn offer() -> (Challenge, RedemptionChallenge) {
@@ -75,13 +98,14 @@ fn redemption_http(bytes: Vec<u8>) -> Vec<u8> {
 
 #[test]
 fn local_client_grants_with_upstream_anchor_and_redeems_at_upstream_verifier() {
-    let anchor = key(3);
-    let pk = anchor.public_key();
-    let keys: Vec<AnchorPublicKey> = vec![
-        key(2).public_key(),
+    let anchor = peer_key(3);
+    let pk = as_local(&anchor.public_key());
+    let peer_keys = [
+        peer_key(2).public_key(),
         anchor.public_key(),
-        key(4).public_key(),
+        peer_key(4).public_key(),
     ];
+    let keys: Vec<_> = peer_keys.iter().map(as_local).collect();
     let count = GrantRequest::new(2).unwrap();
     grant_media(GrantKind::Request);
     assert_eq!(count.to_wire(), [0, 2]);
@@ -92,7 +116,7 @@ fn local_client_grants_with_upstream_anchor_and_redeems_at_upstream_verifier() {
     commitments.extend([0x40, 0x84]); // 132 encoded bytes, not a count of 2.
     let states: Vec<_> = (0..2)
         .map(|_| {
-            let (state, commit) = ec_ihat::commit::<ec_ihat::DefaultBackend>(EPOCH).unwrap();
+            let (state, commit) = ec_ihat::commit::<PeerBackend>(EPOCH).unwrap();
             commitments.extend(commit.to_bytes());
             state
         })
@@ -129,13 +153,24 @@ fn local_client_grants_with_upstream_anchor_and_redeems_at_upstream_verifier() {
     for issued in grants {
         let bytes = redemption_http(issued.redeem(&accepted, &decoded).unwrap());
         let redemption = ec_ihat::Redemption::from_bytes(&bytes, keys.len()).unwrap();
-        let nf =
-            ec_ihat::verify_redemption(&keys, &redemption, EPOCH, FIXED_CONTEXT, &UPSTREAM_DIGEST)
-                .unwrap();
+        let nf = ec_ihat::verify_redemption(
+            &peer_keys,
+            &redemption,
+            EPOCH,
+            FIXED_CONTEXT,
+            &UPSTREAM_DIGEST,
+        )
+        .unwrap();
         assert!(seen.insert(nf));
         assert!(
-            ec_ihat::verify_redemption(&keys, &redemption, EPOCH, FIXED_CONTEXT, &wrong_digest,)
-                .is_err()
+            ec_ihat::verify_redemption(
+                &peer_keys,
+                &redemption,
+                EPOCH,
+                FIXED_CONTEXT,
+                &wrong_digest,
+            )
+            .is_err()
         );
     }
 }
@@ -143,7 +178,7 @@ fn local_client_grants_with_upstream_anchor_and_redeems_at_upstream_verifier() {
 #[test]
 fn upstream_client_grants_with_local_anchor_and_redeems_at_local_verifier() {
     let anchor = key(5);
-    let pk = anchor.public_key();
+    let pk = as_peer(&anchor.public_key());
     let keys = vec![
         anchor.public_key(),
         key(6).public_key(),
@@ -181,9 +216,16 @@ fn upstream_client_grants_with_local_anchor_and_redeems_at_local_verifier() {
     let issued = ec_ihat::finalize(&pk, client, &response).unwrap();
     let expected_nf = *issued.nullifier();
     let bytes = redemption_http(
-        ec_ihat::redeem(&keys, 0, issued, EPOCH, FIXED_CONTEXT, &UPSTREAM_DIGEST)
-            .unwrap()
-            .to_bytes(),
+        ec_ihat::redeem(
+            &keys.iter().map(as_peer).collect::<Vec<_>>(),
+            0,
+            issued,
+            EPOCH,
+            FIXED_CONTEXT,
+            &UPSTREAM_DIGEST,
+        )
+        .unwrap()
+        .to_bytes(),
     );
 
     let (_, challenge) = offer();

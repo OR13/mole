@@ -43,3 +43,21 @@ primitives, Credential issuance or presentation, or recovery.
 
 This integration and the pinned upstream implementation are experimental
 and unaudited. Do not deploy this as an access-control service.
+
+## Optional RustCrypto ↔ BoringSSL check
+
+The regular tests use RustCrypto on both sides. To exercise two different
+P-256 backends with the same pinned upstream EC-IHAT protocol code, run the
+`test-boringssl` profile. The adapter uses BoringSSL while the direct peer
+explicitly uses RustCrypto. A test asserts the selected backends differ.
+
+Use a disposable checkout/copy of this repository: the local Cargo patch can
+rewrite the companion lockfile. Build BoringSSL at
+[`68083367`](https://github.com/google/boringssl/tree/6808336722d5b841f6a1b9a9c7766a5c642c021e)
+following [the pinned upstream build instructions](https://github.com/Moderation-of-unLinkable-Endorsements/mole-p256-rs/blob/424d1c8ee0cf64c597f92a51d0c3fe6b22f28411/scripts/build-boringssl.sh)
+and set `BORINGSSL_BUILD_DIR` for that build. Point Cargo's
+`[patch.crates-io]` for `bssl-sys` at the built source tree, then run:
+
+```sh
+cargo test --manifest-path ec-ihat/Cargo.toml --features test-boringssl --config /path/to/boringssl/cargo-config.toml
+```

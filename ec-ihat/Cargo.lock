@@ -46,6 +46,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "bssl-sys"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "312d12393c060384f2e6ed14c7b4be37b3dd90249857485613c1a91b9a1abb5c"
+
+[[package]]
 name = "cfg-if"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -298,6 +304,7 @@ name = "mole-p256"
 version = "0.1.0"
 source = "git+https://github.com/Moderation-of-unLinkable-Endorsements/mole-p256-rs?rev=424d1c8ee0cf64c597f92a51d0c3fe6b22f28411#424d1c8ee0cf64c597f92a51d0c3fe6b22f28411"
 dependencies = [
+ "bssl-sys",
  "getrandom",
  "p256",
  "sha2 0.11.0",

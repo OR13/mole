@@ -11,6 +11,10 @@ rust-version = "1.87"
 license = "MIT"
 publish = false
 
+[features]
+# Optional cross-backend test profile; requires the pinned BoringSSL build.
+test-boringssl = ["ec-ihat/boringssl"]
+
 [dependencies]
 mole = { package = "mole-exp", path = "..", default-features = false }
 ec-ihat = { git = "https://github.com/Moderation-of-unLinkable-Endorsements/mole-p256-rs", rev = "424d1c8ee0cf64c597f92a51d0c3fe6b22f28411" }

@@ -1,7 +1,7 @@
 # Spec coverage
 
-Section-by-section map of the three MoLE drafts (all `-00`, 6 July 2026) to what
-this crate does with them.
+Section-by-section map of the draft-00 baseline (6 July 2026), with
+separate sections below for opt-in draft-01 HTTP framing and EC-IHAT.
 
 Legend: ✅ implemented · 🟡 partial, see note · ⬜ structures only, cryptography out of
 scope · 📄 informative, nothing to implement · ⛔ unspecified upstream, nothing to
