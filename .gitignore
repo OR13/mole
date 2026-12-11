@@ -10,3 +10,9 @@
 /.git-worktrees
 
 /.state/
+
+/apps/target
+/apps/moderator/build
+/apps/moderator/.wrangler
+/apps/moderator/.dev.vars*
+/apps/moderator/.env*

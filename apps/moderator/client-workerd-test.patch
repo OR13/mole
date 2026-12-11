@@ -1,0 +1,51 @@
+diff --git a/tests/e2e/main.rs b/tests/e2e/main.rs
+index 6502e65..19ee2fa 100644
+--- a/tests/e2e/main.rs
++++ b/tests/e2e/main.rs
+@@ -72,3 +72,46 @@ async fn open(link: &Link) -> String {
+         .unwrap();
+     callback.text().await.unwrap()
+ }
++
++/// Test-only: use the upstream fake World anchor, but the actual workerd Moderator.
++#[tokio::test]
++#[ignore = "requires the local Cloudflare Worker"]
++async fn cloudflare_worker_full_round_trip() {
++    use mole_plugin::client::Settled;
++    let worker_origin = std::env::var("TEST_MOLE_WORKER_ORIGIN").expect("local worker origin");
++    let fake = fake::serve().await;
++    let directory = Path::new(env!("CARGO_TARGET_TMPDIR")).join("workerd-interop");
++    let _ = std::fs::remove_dir_all(&directory);
++    let transport = no_redirects();
++    let target = format!("{worker_origin}/protected");
++    let anonymous = transport.get(&target).send().await.unwrap();
++    assert_eq!(anonymous.status(), reqwest::StatusCode::UNAUTHORIZED);
++    let challenges = anonymous.headers()[reqwest::header::WWW_AUTHENTICATE].to_str().unwrap();
++    assert!(challenges.contains("Mole challenge-0001=") && challenges.contains("Mole redeem-0002="));
++    let client = MoleClient::new(
++        transport,
++        Url::parse(&fake.base).unwrap(),
++        Some(Url::parse(&format!("{worker_origin}/.well-known/mole-moderator")).unwrap()),
++        Store::new(directory.join("state.json")),
++        0,
++    );
++    assert_eq!(open(&sign_in_link(&client).await).await, CONNECTED);
++    for balance in [9, 8] {
++        let response = client.fetch(&target).await.unwrap();
++        assert_eq!(response.status, reqwest::StatusCode::OK);
++        assert_eq!(response.body, "MoLE protected sandbox fixture.");
++        assert_eq!(response.mole, Some(Settled::Replaced { balance, recovered: false }));
++    }
++    assert_eq!(fake.world().grants, 1);
++    assert_eq!(fake.world().issuances, 0, "fixture must not act as the Moderator");
++    println!("Draft-01: 401 challenge, EC-IHAT redemption, EC-ACT issue, two protected requests and replacement credentials.");
++}
++
++/// Output only the known synthetic anchor public key; never a private key.
++#[test]
++#[ignore = "prints the public key for the local fixture"]
++fn cloudflare_print_fixture_anchor() {
++    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
++    let key: ec_ihat::SecretKey = ec_ihat::SecretKey::from_seed(&[7; ec_ihat::SEED_LENGTH]).unwrap();
++    println!("MOLE_FIXTURE_PUBLIC_KEY={}",URL_SAFE_NO_PAD.encode(key.public_key().to_bytes()));
++}

@@ -97,3 +97,19 @@ jobs:
       # Running the tests, not just building, is what catches a post-1.75 API
       # sneaking into test code.
       - run: cargo test --all-features --locked
+
+  sandbox-apps:
+    name: Sandbox applications
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps
+      - name: Test the upstream MCP client peer
+        run: cargo test --manifest-path apps/Cargo.toml --locked -p mole-plugin
+      - name: Check the sandbox Moderator for Workers
+        run: cargo check --manifest-path apps/Cargo.toml --locked -p mole-cloudflare-interop --target wasm32-unknown-unknown

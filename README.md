@@ -1,9 +1,24 @@
-# mole-exp
+# MoLE experiments
 
 An experimental Rust implementation of **MoLE** — Moderation of unLinkable
 Endorsements — with a draft-00 baseline and opt-in draft-01 HTTP framing and EC-IHAT
 components. See the [test matrix](interop/TEST-MATRIX.md) for the
 interoperability limits.
+
+## Repository layout
+
+- [`src/`](src/) is the original `mole-exp` wire and state crate, including
+  the opt-in legacy experimental crypto. Its Rust 1.75 and `no_std` contracts
+  are unchanged.
+- [`ec-ihat/`](ec-ihat/) is the existing adapter and interop suite for current
+  EC-IHAT. [`interop/`](interop/) contains the separately pinned cross-checks.
+- [`apps/`](apps/) is the modern Rust workspace for the vendored MCP client
+  interoperability peer and the Cloudflare Worker sandbox Moderator. Neither
+  replaces the existing crypto or cross-checks.
+
+The apps use a separate manifest and lockfile so newer dependencies cannot
+break the core crate's Rust 1.75 build. Run app commands with
+`--manifest-path apps/Cargo.toml`, and keep using plain `cargo test` for the core.
 
 Not published to crates.io, and `publish = false` in the manifest. The `-exp`
 suffix is load-bearing.
@@ -19,7 +34,7 @@ from Google, Mozilla, and Cloudflare.
 
 ## ⚠️ Read this before you use it
 
-**Nothing here is deployable.** The default build contains no cryptography, and the
+**Nothing here is production-ready.** The Worker is a sandbox fixture only. The default build contains no cryptography, and the
 optional cryptographic profiles have not been audited.
 
 The protocols draft specifies IHAT's message *structures* and defers every
