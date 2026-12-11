@@ -1,34 +1,26 @@
 # MoLE sandbox applications
 
-These share a modern Cargo workspace and lockfile. Use current stable Rust.
-The repo root remains a standalone Rust 1.75 `mole-exp` crate; its default
-build, feature flags, and `no_std` support are unchanged. The existing
-`ec-ihat` adapter and `interop` suites retain their separate pins and locks.
+The [live sandbox](https://mole.ietf.or13.io/v0/) runs the draft-01 Moderator.
+The apps share a Cargo workspace and lockfile on current stable Rust. The
+root `mole-exp` library has its own Rust 1.75 toolchain contract.
 
-| Directory | Role |
+| App | Role |
 | --- | --- |
-| [client](client/) | Vendored [aurel-fr/mole-plugin](https://github.com/aurel-fr/mole-plugin) at `6abebe2b89e7a7811385bc30227b7e2004714ec2`, an external MCP interoperability peer |
-| [moderator](moderator/) | OR13's sandbox-only Cloudflare Worker Moderator; uses this checkout's wire codec |
+| [`client/`](client/) | Upstream [aurel-fr/mole-plugin](https://github.com/aurel-fr/mole-plugin) at `6abebe2b89e7a7811385bc30227b7e2004714ec2`, adapted here for configurable Anchor discovery and PDF attachments. |
+| [`moderator/`](moderator/) | OR13 Cloudflare Worker that verifies endorsements, issues credentials, and protects the kitten PDF. |
 
-The client source, tests, metadata, and MIT/Apache-2.0 notices are unchanged.
-Only its standalone Cargo lockfile is omitted in favor of this workspace's
-lockfile. Its OAuth client metadata URL still points upstream; vendoring it
-does not create an OR13 OAuth registration or make this a first-party plugin.
-Do not publish or redistribute it under a different client identity without
-explicitly deciding how OAuth metadata and registration will work.
+The client retains the upstream MIT and Apache-2.0 notices and uses the
+upstream OAuth client registration by default. Both apps use the EC-IHAT
+and EC-ACT implementations from [mole-p256-rs at `95f64290`](https://github.com/Moderation-of-unLinkable-Endorsements/mole-p256-rs/tree/95f64290b2a0dc77ba0e819740d0f2e38a2fcee3).
 
-The apps use the existing upstream `mole-p256-rs` EC-ACT and EC-IHAT
-implementations at the same pinned Git revision. This is not an independent
-crypto implementation or evidence of an audit.
-
-From the repo root:
+From the repository root:
 
 ```sh
-cargo test --manifest-path apps/Cargo.toml --locked -p mole-plugin
+cargo test --locked --manifest-path apps/Cargo.toml -p mole-plugin
 rustup target add wasm32-unknown-unknown
-cargo check --manifest-path apps/Cargo.toml --locked \
+cargo check --locked --manifest-path apps/Cargo.toml \
   -p mole-cloudflare-interop --target wasm32-unknown-unknown
 ```
 
-See the [Moderator guide](moderator/) for the local Worker round trip and
-sandbox-hosting prerequisites. Keep environment files and Worker secrets out of Git.
+See the [Moderator guide](moderator/README.md) for hosted endpoints and the
+local Anchor, PDF, and observer fixtures.

@@ -44,7 +44,7 @@ To update the server, run the `cargo install` command again with `--force`.
 
 ## Tools
 
-- `mole_fetch(url)`: GETs a URL, paying the MoLE challenge if it returns one.
+- `mole_fetch(url)`: GETs a URL and spends a credential when the site challenges. Complete PDFs up to 1 MB are returned as attachments.
 - `mole_get_endorsements(count)`: gets endorsements ahead of time, so that a grant's timing can't link it to the fetch that redeems it.
 - `mole_finish_sign_in(callback_url)`: finishes a sign-in with the callback URL the browser ended on, when that page didn't load.
 
@@ -54,6 +54,7 @@ Set these in the environment you start the agent from, for example in your shell
 
 | Variable | Default |
 | --- | --- |
+| `MOLE_ANCHOR_CONFIGURATION_URL` | Optional same-origin Anchor configuration URL. Defaults to World ID discovery. |
 | `MOLE_MODERATOR_CONFIGURATION_URL` | None. Set it to the configuration URL of the Moderator that challenges the sites you fetch. |
 | `WORLD_IDP_ISSUER` | `https://auth.world.org`. Use `https://sandbox.auth.world.org` for the sandbox. |
 | `MOLE_STATE_FILE` | `$XDG_STATE_HOME/mole-plugin/state.json`, else `~/.local/state/mole-plugin/state.json` |

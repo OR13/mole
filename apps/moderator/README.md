@@ -30,9 +30,14 @@ never reads or exports individual record values.
 - The Moderator hashes the decoded 32-byte challenge, not an outer wrapper. Window selection tries the current and immediately preceding five-minute windows. The two protected resources have distinct policy-scoped challenges by spend amount. A SQLite Durable Object stores redeemed and spent nullifiers and cached responses. Recovery records are unavailable after five minutes, and expired response bytes are cleared on the next request. Tombstones remain.
 - With a singleton anchor set this is not a demonstration of hiding which anchor granted an endorsement. Use sandbox-only accounts, no private resources, and no production security claims.
 
-## Verified locally
+## Verification
 
-Published client revision 6abebe2b89e7a7811385bc30227b7e2004714ec2: 19 unit + 17 integration tests passed. Building the Moderator as WebAssembly, Wrangler 4.173.1 deploy dry run and SQLite-backed workerd all passed. The same checks passed again after moving to the MoLE workspace. The separate Workerd test used the same client library and the client's existing synthetic World IdP, not mocked Moderator responses. It checked the initial typed 401, signed endorsement grant, redemption and issuance against workerd, then two 200 fetches with credential replacement and balances 9, 8. Browser OAuth against real World ID, Cloudflare edge execution, and lost-response recovery against this Worker were not tested.
+The public deployment was checked for HTTPS configuration discovery and the
+five-credit anonymous challenge. The local Workerd fixture verified the
+versioned Anchor grant, credential issuance, and two byte-for-byte PDF fetches,
+with replacement balances of five and zero. Local replay returns the saved
+update with HTTP 409 and leaves the spend count unchanged. The legacy client
+fixture also exercised the one-credit text route.
 
 ## Reproduce the fixture
 
@@ -41,7 +46,7 @@ The local Anchor fixture exposes `/v0/anchor/configuration` and
 Anchor configuration. The client uses World ID discovery by default. The MCP
 `mole_fetch` tool includes complete PDFs up to 1 MB as attachments.
 
-Install the appropriate Rust WebAssembly target and worker-build 0.9.0. Use Wrangler 4.173.1 from a version-pinned installation. Clone the plugin to a scratch directory, detach at the commit above, and apply `client-workerd-test.patch` there. It adds two ignored tests only. From that scratch clone, run:
+Install the appropriate Rust WebAssembly target and worker-build 0.9.0. Use Wrangler 4.173.1 from a version-pinned installation. Clone the upstream plugin to a scratch directory, detach at `6abebe2b89e7a7811385bc30227b7e2004714ec2`, and apply `client-workerd-test.patch` there. From that scratch clone, run:
 
     cargo test --locked --test e2e cloudflare_print_fixture_anchor -- --ignored --nocapture
 
