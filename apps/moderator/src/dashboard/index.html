@@ -1,0 +1,515 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#050505">
+  <title>MoLE Moderator</title>
+  <meta name="description" content="Explore the MoLE sandbox Moderator, from an EC-IHAT endorsement to an EC-ACT credential, with the draft and wire details alongside.">
+  <style>
+    @font-face {
+      font-family: Geist;
+      src: url("/v0/fonts/geist.woff2") format("woff2");
+      font-style: normal;
+      font-weight: 100 900;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: "Geist Mono";
+      src: url("/v0/fonts/geist-mono.woff2") format("woff2");
+      font-style: normal;
+      font-weight: 100 900;
+      font-display: swap;
+    }
+    :root {
+      color-scheme: dark;
+      --ground: oklch(0.09 0.003 228.8);
+      --panel: oklch(0.12 0.004 228.8);
+      --field: var(--ground);
+      --line: oklch(0.275 0.011 216.9);
+      --line-faint: var(--line);
+      --selection: oklch(0.218 0.008 223.9);
+      --text: oklch(0.987 0.002 197.1);
+      --muted: oklch(0.68 0.018 213.5);
+      --accent: oklch(0.925 0.005 214.3);
+      --focus: var(--text);
+      --mono: "Geist Mono", ui-monospace, monospace;
+      font: 16px/1.65 Geist, system-ui, sans-serif;
+      scrollbar-color: var(--muted) var(--ground);
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    body { margin: 0; background: var(--ground); color: var(--text); }
+    ::selection { background: var(--accent); color: var(--ground); }
+    :focus-visible { outline: 2px solid var(--focus); outline-offset: 4px; }
+    a { color: var(--accent); text-underline-offset: .22em; }
+    a:hover { color: var(--text); }
+    button { font: inherit; cursor: pointer; }
+    [hidden] { display: none !important; }
+    h1, h2, h3, p { margin: 0; }
+    h1, h2, h3 { line-height: 1.1; }
+    h1, h2 { text-wrap: balance; }
+    h2, h3 { font-family: var(--mono); font-weight: 600; letter-spacing: .035em; }
+    h1, h2, h3 { text-shadow: 0 0 5px oklch(0.987 0.002 197.1 / .25); }
+    code { font: .88em/1.5 var(--mono); overflow-wrap: anywhere; }
+    .shell { width: min(62rem, calc(100% - clamp(2rem, 8vw, 7rem))); margin-inline: auto; }
+    .skip { position: absolute; left: 1rem; top: -8rem; z-index: 2; padding: .5rem 1rem; background: var(--ground); }
+    .skip:focus { top: 1rem; }
+    .masthead { width: min(76rem, 100%); margin-inline: auto; border-bottom: 1px solid var(--line); }
+    .masthead .shell { width: auto; padding-inline: clamp(1rem, 4vw, 3rem); display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-height: 72px; }
+    .wordmark { color: var(--text); text-decoration: none; font-weight: 700; white-space: nowrap; }
+    .masthead nav { display: flex; gap: clamp(.8rem, 2.2vw, 1.75rem); }
+    .masthead nav a { color: var(--muted); text-decoration: none; font-size: .9rem; padding-block: .5rem; }
+    .masthead nav a:hover { color: var(--text); text-decoration: underline; }
+    .intro { padding-block: clamp(2.6rem, 6.5vw, 5rem) clamp(1.9rem, 4vw, 2.7rem); border-bottom: 1px solid var(--line); }
+    h1 { font-size: clamp(2.7rem, 6.2vw, 4.5rem); font-weight: 650; letter-spacing: -.035em; }
+    .intro-copy { max-width: 60ch; font-size: clamp(1.1rem, 2vw, 1.36rem); margin-top: 1.15rem; }
+    .sandbox-roles { max-width: 68ch; margin-top: .85rem; color: var(--muted); }
+    .sandbox-roles strong { color: var(--text); }
+    .draft-links { display: flex; flex-wrap: wrap; column-gap: 1.2rem; row-gap: .22rem; margin-top: 1rem; font-size: .85rem; color: var(--muted); }
+    .explorer { margin-top: clamp(1.5rem, 4vw, 2.6rem); border: 1px solid var(--line); background: var(--panel); }
+    .explorer-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .65rem 1rem; align-items: center; padding: 1.2rem clamp(1rem, 2.6vw, 1.9rem); }
+    .explorer-head h2 { font-size: clamp(1.12rem, 2.4vw, 1.42rem); }
+    .explorer-head p { color: var(--muted); font-size: .85rem; }
+    .play { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; background: var(--accent); color: var(--ground); border: 1px solid transparent; padding: .38rem .8rem; min-height: 40px; font: 600 .82rem/1.35 var(--mono); }
+    .play:hover { background: var(--text); }
+    .play[data-playing] { background: transparent; color: var(--accent); border-color: var(--line); }
+    .play-icon { display: block; width: .6rem; height: .72rem; background: currentColor; clip-path: polygon(5% 0, 100% 50%, 5% 100%); }
+    [data-playing] .play-icon { clip-path: polygon(0 0, 34% 0, 34% 100%, 0 100%, 0 0, 66% 0, 100% 0, 100% 100%, 66% 100%, 66% 0); }
+    .steps { display: grid; grid-template-columns: repeat(4, 1fr); border-block: 1px solid var(--line); padding: 0; margin: 0; }
+    .steps a { display: flex; align-items: center; gap: .65rem; padding: .7rem clamp(.75rem, 2.5vw, 1.85rem); min-height: 49px; color: var(--muted); text-decoration: none; font-size: .92rem; font-weight: 650; }
+    .steps a + a { border-inline-start: 1px solid var(--line); }
+    .steps a:hover { background: var(--selection); color: var(--text); }
+    .steps a[aria-selected="true"] { background: var(--selection); color: var(--accent); box-shadow: inset 0 -2px currentColor; }
+    .steps a:focus-visible { outline-offset: -3px; }
+    .step-number { color: inherit; font: .76rem/1 var(--mono); }
+    .flow { display: grid; grid-template-columns: 1.28fr 1fr; }
+    .diagram { margin: 0; padding: clamp(1rem, 2.8vw, 2rem); display: grid; grid-template-rows: auto 1fr auto; align-content: center; border-inline-end: 1px solid var(--line); background: var(--field);  }
+    .flow-label { color: var(--active); font: .78rem/1.5 var(--mono); }
+    .diagram { --active: var(--accent); }
+    .actors { --node-size: clamp(38px, 5.3vw, 58px); display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); position: relative; align-self: center; align-items: start; padding-block: 1.3rem; }
+    .actor { display: grid; justify-items: center; align-content: center; text-align: center; z-index: 1; gap: .42rem; }
+    .actor-name { color: var(--text); font-weight: 700; line-height: 1.1; }
+    .actor-role { color: var(--muted); font-size: .76rem; line-height: 1.25; }
+    .node { width: var(--node-size); aspect-ratio: 1; display: grid; place-items: center; margin-bottom: .45rem; color: var(--muted); background: var(--field); border: 1px solid var(--line); }
+    .node svg { width: 50%; height: 50%; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+    [data-hop="anchor"] .anchor .node, [data-hop="moderator"] .moderator .node, .client .node {
+      border-color: var(--muted);
+      color: var(--text);
+    }
+    .track { position: absolute; z-index: 0; top: calc(1.3rem + var(--node-size) / 2); width: 33.3333%; border-top: 1px dashed var(--muted); }
+    .track.anchor { inset-inline-start: 16.6667%; }
+    .track.moderator { inset-inline-start: 50%; }
+    [data-hop="anchor"] .track.anchor, [data-hop="moderator"] .track.moderator { border-top-style: solid; border-top-color: var(--active); }
+    .packet { position: absolute; inset: 0; opacity: 0; }
+    .packet::before { content: ""; position: absolute; top: -4px; left: -3px; width: 7px; height: 7px; background: var(--active);  }
+    .diagram.trace[data-hop="anchor"] .track.anchor .packet {
+      animation: flight 720ms ease-in-out 4 alternate-reverse;
+    }
+    .diagram.trace[data-hop="moderator"] .track.moderator .packet {
+      animation: flight 720ms ease-in-out 2 alternate;
+    }
+    @keyframes flight {
+      0% { transform: translateX(0); opacity: 0; }
+      18%, 82% { opacity: 1; }
+      100% { transform: translateX(100%); opacity: 0; }
+    }
+    .diagram figcaption { min-height: 4.8em; align-content: end; color: var(--muted); font-size: .85rem; }
+    .diagram figcaption strong { color: var(--text); font-weight: 650; }
+    .stage { padding: clamp(1.05rem, 2.8vw, 2rem); }
+    @media (min-width: 821px) {
+      .steps[role="tablist"] + .flow .stage-list { display: grid; }
+      .steps[role="tablist"] + .flow .stage { grid-area: 1 / 1; border-top: none; }
+      /* Size the grid from every stage while only the selected stage is visible and focusable. */
+      .steps[role="tablist"] + .flow .stage[hidden] { display: block !important; visibility: hidden; }
+    }
+    .stage h3 { font-size: clamp(1.2rem, 2.5vw, 1.55rem); margin-bottom: .65rem; }
+    .stage p { max-width: 60ch; color: var(--muted); }
+    .stage + .stage { border-top: 1px solid var(--line-faint); }
+    .frames { display: grid; gap: .3rem; margin: .9rem 0 .8rem; padding-block: .7rem; border-block: 1px solid var(--line-faint); }
+    .frames code { display: block; color: var(--accent); font-size: .76rem; }
+    .refs { font-size: .82rem; }
+    .refs a + a { margin-inline-start: .75rem; }
+    .reference { margin-top: clamp(2.8rem, 6vw, 4.25rem); scroll-margin-top: 1rem; border-top: 1px solid var(--line); padding-top: 1.9rem; }
+    .reference + .reference { margin-top: 2rem; }
+    .section-title { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem .8rem; }
+    .experimental { border: 1px solid var(--line); padding: .2rem .45rem; color: var(--muted); font: .72rem/1.35 var(--mono); }
+    .reference h2 { font-size: clamp(1.45rem, 3vw, 1.8rem); }
+    .reference h3 { font-size: clamp(1.05rem, 2.2vw, 1.24rem); }
+    .reference > p { max-width: 70ch; color: var(--muted); margin-top: .7rem; margin-bottom: 1.25rem; }
+    .activity { margin: 1.7rem 0 2.15rem; }
+    .activity-status { color: var(--muted); font-size: .85rem; margin: .5rem 0; }
+    .activity-table { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--line); }
+    .activity-table :is(th, td) { text-align: start; border-bottom: 1px solid var(--line); padding: .65rem clamp(.7rem, 2.6vw, 1.3rem); }
+    .activity-table thead th { color: var(--muted); font: .8rem/1.5 var(--mono); }
+    .activity-table tbody th { font-weight: 550; }
+    .activity-table th[scope="rowgroup"] { color: var(--muted); background: var(--selection); font: .78rem/1.5 var(--mono); }
+    .activity-table .wire { display: block; color: var(--muted); font-weight: 400; font-size: .83rem; overflow-wrap: anywhere; }
+    .exchange-records { margin-top: .55rem; color: var(--muted); font-weight: 400; }
+    .exchange-records summary { width: fit-content; cursor: pointer; color: var(--accent); font-size: .84rem; }
+    .exchange-record { margin: .45rem 0 0 .65rem; }
+    .exchange-record summary { font: .76rem/1.55 var(--mono); overflow-wrap: anywhere; }
+    .exchange-record pre { margin: .45rem 0 .7rem; padding: .55rem .7rem; border: 1px solid var(--line); font: .75rem/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+    .activity-table .count { min-width: 4.8rem; text-align: end; font-family: var(--mono); font-variant-numeric: tabular-nums; }
+    .resources { margin-top: 2.8rem; padding: 1.5rem 0 3rem; border-top: 1px solid var(--line); }
+    .resources ul { list-style: none; padding: 0; margin: .8rem 0 0; }
+    .resources li { padding: .56rem 0; border-bottom: 1px solid var(--line); color: var(--muted); }
+    .resources .source { margin-right: .7rem; font: .73rem/1.4 var(--mono); }
+    .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+    @media (max-width: 820px) {
+      .flow { grid-template-columns: 1fr; }
+      .diagram { border-inline-end: none; border-bottom: 1px solid var(--line); border-end-start-radius: 0; }
+    }
+    @media (max-width: 530px) {
+      .masthead .shell { flex-wrap: wrap; min-height: 58px; gap: .15rem 1rem; padding-block: .65rem; }
+      .masthead nav { flex-wrap: wrap; gap: 0 .8rem; }
+      .masthead nav a { font-size: .8rem; }
+      .steps { grid-template-columns: repeat(2, 1fr); }
+      .steps a:nth-child(3) { border-inline-start: 0; }
+      .steps a:nth-child(n+3) { border-top: 1px solid var(--line); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .diagram.trace .track .packet { display: none; }
+    }
+  </style>
+</head>
+<body id="top">
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="masthead">
+    <div class="shell">
+      <a class="wordmark" href="#top">MoLE Moderator</a>
+      <nav aria-label="Page">
+        <a href="#exchange">Protocol tour</a>
+        <a href="#anchor-monitor">Anchor Monitor</a>
+        <a href="#moderator-observer">Moderator Observer</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="shell">
+    <section id="exchange" aria-labelledby="page-title">
+      <header class="intro">
+        <h1 id="page-title">MoLE Moderator</h1>
+        <p class="intro-copy">Moderation of unLinkable Endorsements lets a Client turn an Anchor’s endorsement into a credential a Moderator can use to enforce a policy.</p>
+        <p class="sandbox-roles"><strong>In this sandbox</strong>, World ID Sandbox is the Anchor and grants endorsements. The local MoLE plugin is the Client. This Worker is the Moderator. It verifies redemptions, issues credentials, and enforces the demo policy. <a href="https://auth.world.org/docs/guides/mole">World ID Anchor guide</a></p>
+        <p class="draft-links">
+          <a href="https://www.ietf.org/archive/id/draft-jms-mole-architecture-01.html">Architecture draft 01</a>
+          <a href="https://www.ietf.org/archive/id/draft-jms-mole-protocols-01.html">Protocols draft 01</a>
+          <a href="https://www.ietf.org/archive/id/draft-jms-mole-http-transport-01.html">HTTP Transport draft 01</a>
+        </p>
+      </header>
+
+      <div class="explorer" role="group" aria-labelledby="exchange-title">
+        <header class="explorer-head">
+          <div>
+            <h2 id="exchange-title">Protocol overview tour</h2>
+            <p>Draft 01 exchange with synthetic sandbox messages.</p>
+          </div>
+          <button class="play" type="button" hidden><span class="play-icon" aria-hidden="true"></span><span class="play-label">Play walkthrough</span></button>
+        </header>
+
+        <nav class="steps" aria-label="Exchange stages">
+          <a href="#grant"><span class="step-number" aria-hidden="true">01</span> Grant</a>
+          <a href="#issue"><span class="step-number" aria-hidden="true">02</span> Redeem &amp; issue</a>
+          <a href="#present"><span class="step-number" aria-hidden="true">03</span> Present &amp; update</a>
+          <a href="#recover"><span class="step-number" aria-hidden="true">04</span> Recover</a>
+        </nav>
+
+        <div class="flow">
+          <figure class="diagram" data-hop="anchor">
+            <div class="flow-label" aria-hidden="true">Client ↔ Anchor</div>
+            <div class="actors" aria-hidden="true">
+              <div class="track anchor"><span class="packet"></span></div>
+              <div class="track moderator"><span class="packet"></span></div>
+              <div class="actor anchor">
+                <div class="node"><svg viewBox="0 0 24 24"><path d="M12 2.5 21 8v8l-9 5.5L3 16V8zM7.8 12l2.6 2.6 5.8-5.2"/></svg></div>
+                <span class="actor-name">Anchor</span>
+                <span class="actor-role">World ID Sandbox</span>
+              </div>
+              <div class="actor client">
+                <div class="node"><svg viewBox="0 0 24 24"><path d="M6 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM8 8h8M8 12h5m-5 5h8"/></svg></div>
+                <span class="actor-name">Client</span>
+                <span class="actor-role">MoLE client plugin</span>
+              </div>
+              <div class="actor moderator">
+                <div class="node"><svg viewBox="0 0 24 24"><path d="M4 20V4h16v16ZM8 16v-3m4 3V8m4 8v-5"/></svg></div>
+                <span class="actor-name">Moderator</span>
+                <span class="actor-role">This Worker</span>
+              </div>
+            </div>
+            <figcaption><strong>In this exchange</strong><br><span class="flow-result">The Client obtains an endorsement from the Anchor.</span></figcaption>
+          </figure>
+
+          <div class="stage-list">
+            <div class="stage" id="grant" data-hop="anchor" data-result="The Client obtains an endorsement from the Anchor.">
+              <h3>Get an endorsement</h3>
+              <p>The Client contacts World ID Sandbox for two grant exchanges. A batch session ID correlates the four messages. The Client finalizes one endorsement per item for the Anchor’s issuance epoch.</p>
+              <div class="frames" aria-label="Grant message order">
+                <code>GrantRequest → GrantCommitments</code>
+                <code>GrantChallenges → GrantResponses</code>
+                <code>Content-Type: application/mole-endorsement-request; type=0002</code>
+              </div>
+              <p class="refs"><a href="https://www.ietf.org/archive/id/draft-jms-mole-architecture-01.html#section-7.1">Architecture §7.1</a><a href="https://www.ietf.org/archive/id/draft-jms-mole-protocols-01.html#section-4.4.2">Protocols §4.4.2</a><a href="https://www.ietf.org/archive/id/draft-jms-mole-http-transport-01.html#section-6.1">HTTP §6.1</a></p>
+            </div>
+            <div class="stage" id="issue" data-hop="moderator" data-result="The Client exchanges one endorsement for an EC-ACT credential.">
+              <h3>Exchange it for a credential</h3>
+              <p>The Client builds an EC-IHAT proof against the accepted Anchor set and binds it to the Moderator’s redemption challenge. The Moderator checks the proof and records the endorsement nullifier before releasing the EC-ACT issuance response.</p>
+              <div class="frames" aria-label="Redeem and issue HTTP fields">
+                <code>WWW-Authenticate: Mole redeem-0002=…</code>
+                <code>Authorization: Mole redeem-0002=…, credential-request-0001=…</code>
+                <code>Mole-Credential: response-0001=…</code>
+              </div>
+              <p class="refs"><a href="https://www.ietf.org/archive/id/draft-jms-mole-architecture-01.html#section-7.2">Architecture §7.2</a><a href="https://www.ietf.org/archive/id/draft-jms-mole-protocols-01.html#section-4.4.3">Protocols §4.4.3</a><a href="https://www.ietf.org/archive/id/draft-jms-mole-http-transport-01.html#section-6.2">HTTP §6.2</a></p>
+            </div>
+            <div class="stage" id="present" data-hop="moderator" data-result="The Moderator applies its policy. The Client finalizes the replacement credential.">
+              <h3>Spend and replace</h3>
+              <p>The Client proves its credential covers the public cost. The Moderator consumes that credential and can return an update. The protected kitten PDF costs five credits per fetch. Two successful spends take a fresh ten-credit balance to five and then zero.</p>
+              <div class="frames" aria-label="Presentation HTTP fields">
+                <code>WWW-Authenticate: Mole challenge-0001=…</code>
+                <code>Authorization: Mole presentation-0001=…</code>
+                <code>Mole-Credential: update-0001=…</code>
+              </div>
+              <p class="refs"><a href="https://www.ietf.org/archive/id/draft-jms-mole-architecture-01.html#section-7.3">Architecture §7.3</a><a href="https://www.ietf.org/archive/id/draft-jms-mole-protocols-01.html#section-5.2.3">Protocols §5.2.3</a><a href="https://www.ietf.org/archive/id/draft-jms-mole-http-transport-01.html#section-6.3">HTTP §6.3</a></p>
+            </div>
+            <div class="stage" id="recover" data-hop="moderator" data-result="The Moderator looks up the credential result for the original presentation.">
+              <h3>Recover a lost update</h3>
+              <p>If a response goes missing, the Client can ask for the recorded credential result. The Moderator returns the stored decision while it is retained. The protected operation is attempted only on the original fresh presentation.</p>
+              <div class="frames" aria-label="Recovery HTTP fields">
+                <code>Authorization: Mole recovery-0001=…</code>
+                <code>Mole-Credential: update-0001=…</code>
+              </div>
+              <p class="refs"><a href="https://www.ietf.org/archive/id/draft-jms-mole-protocols-01.html#section-5.2.5">Protocols §5.2.5</a><a href="https://www.ietf.org/archive/id/draft-jms-mole-http-transport-01.html#section-6.4">HTTP §6.4</a></p>
+            </div>
+          </div>
+        </div>
+        <span class="sr-only playback-status" role="status"></span>
+      </div>
+    </section>
+
+    <section class="reference" id="anchor-monitor" aria-labelledby="anchor-title">
+      <header class="section-title">
+        <h2 id="anchor-title">Anchor Monitor</h2>
+        <span class="experimental">Experimental</span>
+      </header>
+      <p>An Anchor vouches for eligible clients by granting them endorsements.</p>
+      <div class="activity">
+        <table class="activity-table" aria-labelledby="anchor-title">
+          <thead><tr><th scope="col">Grant outcome</th><th scope="col" class="count">Count</th></tr></thead>
+          <tbody>
+            <tr><th scope="rowgroup" colspan="2">Local synthetic Anchor · <span id="anchor-fixture-scope">one fixture run</span></th></tr>
+            <tr><th scope="row">Completed grant batches<span class="wire"><code>GrantRequest</code> → <code>GrantCommitments</code>, then <code>GrantChallenges</code> → <code>GrantResponses</code></span></th><td class="count" data-anchor-counter="completed_grants">1</td></tr>
+            <tr><th scope="row">Endorsements issued<span class="wire">One endorsement per completed issuance session. <a href="https://www.ietf.org/archive/id/draft-jms-mole-protocols-01.html#section-4.4.2">Protocols draft 01 §4.4.2</a></span></th><td class="count" data-anchor-counter="endorsements_issued">1</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="reference" id="moderator-observer" aria-labelledby="moderator-title">
+      <header class="section-title" id="protocol">
+        <h2 id="moderator-title">Moderator Observer</h2>
+        <span class="experimental">Experimental</span>
+      </header>
+      <p>A Moderator verifies endorsements, issues credentials, and uses those credentials to enforce an access policy.</p>
+      <p><a href="/v0/protected/kitten.pdf">Protected kitten PDF</a> · 5 demo credits</p>
+      <div class="activity">
+        <p class="activity-status" id="activity-status" role="status" hidden></p>
+        <table class="activity-table" aria-labelledby="moderator-title">
+          <thead><tr><th scope="col">Exchange outcome across sandbox routes</th><th scope="col" class="count">Count</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Challenges served<span class="wire"><code>GET /v0/protected/kitten.pdf</code> · <code>401</code> · <code>challenge-0001</code> and <code>redeem-0002</code></span></th><td class="count" data-counter="challenges">—</td></tr>
+            <tr><th scope="row">Endorsements redeemed for credentials<span class="wire"><code>POST /v0/moderator/issue</code> · <code>redeem-0002</code> and <code>credential-request-0001</code> · returns <code>response-0001</code></span></th><td class="count" data-counter="redemptions">—</td></tr>
+            <tr><th scope="row">Credential requests rejected<span class="wire"><code>POST /v0/moderator/issue</code> · typed redeem and issue request returned <code>400</code> or <code>401</code></span></th><td class="count" data-counter="issue_rejections">—</td></tr>
+            <tr><th scope="row">Moderator requests with invalid framing<span class="wire"><code>POST /v0/moderator/issue</code> · missing, malformed or unsupported authorization · <code>400</code></span></th><td class="count" data-counter="invalid_issue_envelopes">—</td></tr>
+            <tr><th scope="row">Accepted spends<span class="wire"><code>GET /v0/protected/kitten.pdf</code> · <code>presentation-0001</code> · returns <code>update-0001</code> with <code>200</code></span></th><td class="count" data-counter="spends">—</td></tr>
+            <tr><th scope="row">Repeated presentations with a retained update<span class="wire"><code>GET /v0/protected/kitten.pdf</code> · <code>409</code> · returns the earlier <code>update-0001</code></span></th><td class="count" data-counter="repeated_presentations">—</td></tr>
+            <tr><th scope="row">Recovery requests with a retained update<span class="wire"><code>POST /v0/moderator/issue</code> · <code>recovery-0001</code> · <code>200</code> with <code>update-0001</code></span></th><td class="count" data-counter="recovered_updates">—</td></tr>
+            <tr><th scope="row">Recovery requests with no available update<span class="wire"><code>POST /v0/moderator/issue</code> · <code>recovery-0001</code> · <code>404</code></span></th><td class="count" data-counter="unavailable_updates">—</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <footer class="resources" aria-labelledby="resources-title">
+        <h3 id="resources-title">Related resources</h3>
+        <ul>
+          <li><span class="source">GitHub</span><a href="https://github.com/Moderation-of-unLinkable-Endorsements">Moderation of unLinkable Endorsements</a></li>
+          <li><span class="source">IETF</span><a href="https://www.ietf.org/archive/id/draft-ladd-mole-ec-ihat-00.html">EC-IHAT draft 00</a> · <a href="https://www.ietf.org/archive/id/draft-schlesinger-mole-ec-act-00.html">EC-ACT draft 00</a> · <a href="https://datatracker.ietf.org/meeting/127/session/mole">MoLE BoF at IETF 127</a></li>
+          <li><span class="source">Cloudflare Blog</span><a href="https://blog.cloudflare.com/vole-mole/">The post-quantum future of web privacy</a></li>
+          <li><span class="source">Cloudflare Blog</span><a href="https://blog.cloudflare.com/trusted-agent-delegation/">Agents aren’t humans (but they kinda are)</a></li>
+          <li><span class="source">Mozilla Hacks</span><a href="https://hacks.mozilla.org/2026/06/pact-anonymous-credentials-for-the-web/">PACT: Anonymous Credentials for the Web</a></li>
+          <li><span class="source">World Blog</span><a href="https://world.org/blog/announcements/trusted-agent-delegation-cloudflare-world">Trusted Agent Delegation: World and Cloudflare</a></li>
+          <li><span class="source">World ID Docs</span><a href="https://auth.world.org/docs/guides/mole">MOLE endorsements (preview)</a></li>
+          <li><a href="https://github.com/OR13/mole">View Source</a></li>
+        </ul>
+      </footer>
+    </section>
+  </main>
+
+  <script>
+    const steps = [...document.querySelectorAll('.steps a')];
+    const stages = [...document.querySelectorAll('.stage')];
+    const play = document.querySelector('.play');
+    const playLabel = document.querySelector('.play-label');
+    const playbackStatus = document.querySelector('.playback-status');
+    const diagram = document.querySelector('.diagram');
+    const flowLabel = document.querySelector('.flow-label');
+    const flowResult = document.querySelector('.flow-result');
+    const motionPreference = matchMedia('(prefers-reduced-motion: reduce)');
+    const stageDuration = 6400;
+    let current = 0;
+    let timer;
+
+    function selectStage(index, animate) {
+      current = index;
+      for (const [i, step] of steps.entries()) {
+        const selected = i === index;
+        step.setAttribute('aria-selected', selected);
+        step.tabIndex = selected ? 0 : -1;
+        stages[i].hidden = !selected;
+      }
+      const { hop, result } = stages[index].dataset;
+      diagram.dataset.hop = hop;
+      flowLabel.textContent = hop === 'anchor' ? 'Client ↔ Anchor' : 'Client ↔ Moderator';
+      flowResult.textContent = result;
+      diagram.classList.remove('trace');
+      if (animate && !motionPreference.matches) {
+        // Flush the earlier trace so replaying the same stage restarts the packet.
+        diagram.getBoundingClientRect();
+        diagram.classList.add('trace');
+      }
+    }
+
+    function stopWalkthrough() {
+      clearTimeout(timer);
+      timer = undefined;
+      play.removeAttribute('data-playing');
+      playLabel.textContent = 'Play walkthrough';
+    }
+
+    function playStage(index) {
+      selectStage(index, true);
+      playbackStatus.textContent = 'Step ' + (index + 1) + ' of ' + stages.length + '. ' +
+        stages[index].querySelector('h3').textContent;
+      timer = setTimeout(() => {
+        if (index + 1 === stages.length) {
+          stopWalkthrough();
+          playbackStatus.textContent = 'Walkthrough complete.';
+        } else {
+          playStage(index + 1);
+        }
+      }, stageDuration);
+    }
+
+    const navigation = document.querySelector('.steps');
+    navigation.setAttribute('role', 'tablist');
+    for (const [index, step] of steps.entries()) {
+      const stage = stages[index];
+      step.id = 'tab-' + stage.id;
+      step.setAttribute('role', 'tab');
+      step.setAttribute('aria-controls', stage.id);
+      stage.setAttribute('role', 'tabpanel');
+      stage.setAttribute('aria-labelledby', step.id);
+      stage.tabIndex = 0;
+      step.addEventListener('click', (event) => {
+        if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+        event.preventDefault();
+        stopWalkthrough();
+        selectStage(index, true);
+      });
+    }
+    navigation.addEventListener('keydown', (event) => {
+      const last = steps.length - 1;
+      const destinations = {
+        ArrowLeft: (current + last) % steps.length,
+        ArrowRight: (current + 1) % steps.length,
+        Home: 0,
+        End: last,
+      };
+      if (!Object.hasOwn(destinations, event.key)) return;
+      event.preventDefault();
+      stopWalkthrough();
+      selectStage(destinations[event.key], true);
+      steps[current].focus();
+    });
+    play.addEventListener('click', () => {
+      if (timer !== undefined) {
+        stopWalkthrough();
+        playbackStatus.textContent = 'Walkthrough paused.';
+        return;
+      }
+      play.setAttribute('data-playing', '');
+      playLabel.textContent = 'Pause walkthrough';
+      playStage(current === stages.length - 1 ? 0 : current);
+    });
+    navigation.addEventListener('focusin', stopWalkthrough);
+    document.querySelector('.stage-list').addEventListener('focusin', stopWalkthrough);
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) stopWalkthrough();
+    });
+    function selectLinkedStage() {
+      const linked = stages.findIndex((stage) => '#' + stage.id === location.hash);
+      if (linked !== -1) {
+        stopWalkthrough();
+        selectStage(linked, false);
+      }
+    }
+    selectStage(0, false);
+    selectLinkedStage();
+    addEventListener('hashchange', selectLinkedStage);
+    play.hidden = false;
+
+    const activityStatus = document.querySelector('#activity-status');
+    const activityNumbers = [...document.querySelectorAll('[data-counter]')];
+    const countFormat = new Intl.NumberFormat();
+
+    async function loadActivity() {
+      try {
+        const response = await fetch('/v0/moderator/activity', { cache: 'no-store' });
+        if (!response.ok) throw new Error('Activity request failed');
+        const counts = await response.json();
+        const values = activityNumbers.map(cell => counts?.[cell.dataset.counter]);
+        if (!values.every(value => Number.isSafeInteger(value) && value >= 0)) {
+          throw new Error('Invalid activity counts');
+        }
+        activityNumbers.forEach((cell, index) => {
+          cell.textContent = countFormat.format(values[index]);
+        });
+      } catch {
+        activityStatus.hidden = false;
+        activityStatus.textContent = 'Moderator counts unavailable. Reload the page to try again.';
+      }
+    }
+
+    function showFixtureExchanges(fixture) {
+      document.querySelector('#anchor-fixture-scope').textContent = 'three fixture runs';
+      for (const cell of document.querySelectorAll('[data-anchor-counter], [data-counter]')) {
+        const key = cell.dataset.anchorCounter || cell.dataset.counter;
+        const count = fixture.anchorCounts[key] ?? fixture.moderatorCounts[key];
+        cell.textContent = countFormat.format(count);
+        const messages = fixture.records[key].slice(0, 3);
+        const group = document.createElement('details');
+        group.className = 'exchange-records';
+        const groupTitle = document.createElement('summary');
+        groupTitle.textContent = 'Latest ' + messages.length + ' exchanges';
+        group.append(groupTitle);
+
+        for (const [index, message] of messages.entries()) {
+          const detail = document.createElement('details');
+          detail.className = 'exchange-record';
+          const title = document.createElement('summary');
+          title.textContent = (index + 1) + '. ' + message.method + ' ' + message.path + ' → ' + message.status;
+          const json = document.createElement('pre');
+          json.textContent = JSON.stringify(message, null, 2);
+          detail.append(title, json);
+          group.append(detail);
+        }
+        cell.previousElementSibling.append(group);
+      }
+    }
+
+    const fixture = document.querySelector('#fixture-exchanges');
+    if (fixture) {
+      showFixtureExchanges(JSON.parse(fixture.textContent));
+    } else {
+      loadActivity();
+    }
+  </script>
+</body>
+</html>
