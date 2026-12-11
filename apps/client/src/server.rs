@@ -3,11 +3,13 @@
 use std::fmt::Write;
 use std::num::NonZeroU16;
 
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use rmcp::handler::server::wrapper::Parameters;
+use rmcp::model::{CallToolResult, ContentBlock, ResourceContents};
 use rmcp::{ServerHandler, schemars, tool, tool_handler, tool_router};
 use serde::Deserialize;
 
-use crate::client::{BODY_LIMIT, Error, Fetched, MoleClient};
+use crate::client::{BODY_LIMIT, Error, Fetched, MoleClient, PDF_LIMIT};
 use crate::report;
 use crate::sign_in::{self, Link, SIGN_IN_TIMEOUT};
 
@@ -48,18 +50,25 @@ impl ServerHandler for MoleServer {}
 #[tool_router]
 impl MoleServer {
     #[tool(
-        description = "GET a URL, answering MoLE (WWW-Authenticate: Mole) challenges with an anonymous World ID credential. Use it instead of other fetch tools for MoLE-protected URLs. Returns the status, the Content-Type and Location headers, what became of the credential, and up to 100 KB of the body. Redirects are returned, not followed."
+        description = "GET a URL, answering MoLE (WWW-Authenticate: Mole) challenges with an anonymous World ID credential. Use it instead of other fetch tools for MoLE-protected URLs. Returns the status, the Content-Type and Location headers, what became of the credential, and up to 100 KB of text. A complete PDF up to 1 MB is returned as a resource attachment. Redirects are returned, not followed."
     )]
     async fn mole_fetch(
         &self,
         Parameters(request): Parameters<FetchRequest>,
-    ) -> Result<String, String> {
+    ) -> Result<CallToolResult, String> {
         let fetched = self
             .client
             .fetch(&request.url)
             .await
             .map_err(|err| describe(&err))?;
-        Ok(format_fetched(&fetched))
+        let mut content = vec![ContentBlock::text(format_fetched(&fetched))];
+        if let Some(pdf) = fetched.pdf {
+            content.push(ContentBlock::resource(
+                ResourceContents::blob(STANDARD.encode(pdf), request.url)
+                    .with_mime_type("application/pdf"),
+            ));
+        }
+        Ok(CallToolResult::success(content))
     }
 
     #[tool(
@@ -141,8 +150,18 @@ fn format_fetched(fetched: &Fetched) -> String {
         }
     }
     let _ = write!(out, "\n{}", fetched.body);
-    if fetched.truncated {
-        let _ = write!(out, "\n[Body truncated at {} KB.]", BODY_LIMIT / 1000);
+    if fetched.pdf.is_some() {
+        let _ = write!(out, "[PDF attached.]");
+    } else if fetched.truncated {
+        if fetched.body.is_empty() {
+            let _ = write!(
+                out,
+                "[PDF exceeds the {} KB attachment limit.]",
+                PDF_LIMIT / 1000
+            );
+        } else {
+            let _ = write!(out, "\n[Body truncated at {} KB.]", BODY_LIMIT / 1000);
+        }
     }
     out
 }

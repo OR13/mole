@@ -34,6 +34,7 @@ const MOLE_CREDENTIAL: HeaderName = HeaderName::from_static("mole-credential");
 pub struct Fake {
     pub base: String,
     anchor: ec_ihat::SecretKey,
+    grant_path: &'static str,
     other_anchor: ec_ihat::PublicKey,
     moderator: ec_act::SecretKey,
     params: ec_act::Params,
@@ -78,7 +79,7 @@ impl Fake {
     }
 
     pub fn grant_uri(&self) -> String {
-        self.url("/api/v1/mole/grant")
+        self.url(self.grant_path)
     }
 
     fn issuer(&self) -> String {
@@ -88,10 +89,19 @@ impl Fake {
 
 /// Serves the fake World IdP and Moderator on a free port.
 pub async fn serve() -> Arc<Fake> {
+    serve_with_grant("/api/v1/mole/anchor-configuration", "/api/v1/mole/grant").await
+}
+
+pub async fn serve_versioned() -> Arc<Fake> {
+    serve_with_grant("/v0/anchor/configuration", "/v0/anchor/grant").await
+}
+
+async fn serve_with_grant(configuration_path: &str, grant_path: &'static str) -> Arc<Fake> {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let fake = Arc::new(Fake {
         base: format!("http://{}", listener.local_addr().unwrap()),
         anchor: ec_ihat::SecretKey::from_seed(&[7; ec_ihat::SEED_LENGTH]).unwrap(),
+        grant_path,
         other_anchor: ec_ihat::SecretKey::from_seed(&[8; ec_ihat::SEED_LENGTH])
             .unwrap()
             .public_key(),
@@ -104,7 +114,7 @@ pub async fn serve() -> Arc<Fake> {
     });
     let app = Router::new()
         .route(
-            "/.well-known/oauth-protected-resource/api/v1/mole/grant",
+            &format!("/.well-known/oauth-protected-resource{grant_path}"),
             get(resource_metadata),
         )
         .route(
@@ -113,11 +123,8 @@ pub async fn serve() -> Arc<Fake> {
         )
         .route("/mcp/authorize", get(authorize))
         .route("/mcp/token", post(token))
-        .route(
-            "/api/v1/mole/anchor-configuration",
-            get(anchor_configuration),
-        )
-        .route("/api/v1/mole/grant", post(grant))
+        .route(configuration_path, get(anchor_configuration))
+        .route(grant_path, post(grant))
         .route("/moderator/configuration", get(moderator_configuration))
         .route("/moderator/issue", post(issue))
         .route("/protected", get(protected))

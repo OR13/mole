@@ -72,3 +72,66 @@ async fn open(link: &Link) -> String {
         .unwrap();
     callback.text().await.unwrap()
 }
+
+/// Exercises the versioned local Anchor and the actual Worker with its protected PDF.
+#[tokio::test]
+#[ignore = "requires the local Cloudflare Worker configured with the synthetic Anchor key"]
+async fn versioned_anchor_and_protected_kitten() {
+    use mole_plugin::client::Settled;
+    use reqwest::StatusCode;
+
+    let origin = Url::parse(&std::env::var("TEST_MOLE_WORKER_ORIGIN").unwrap()).unwrap();
+    assert_eq!(origin.host_str(), Some("127.0.0.1"));
+    let fake = fake::serve_versioned().await;
+    let state_dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("versioned-kitten");
+    let _ = std::fs::remove_dir_all(&state_dir);
+    let http = no_redirects();
+    let configuration = origin.join("/v0/moderator/configuration").unwrap();
+    let target = origin.join("/v0/protected/kitten.pdf").unwrap();
+    let expected = include_bytes!("../../../moderator/assets/kitten.pdf");
+
+    let anchor: serde_json::Value = http
+        .get(fake.url("/v0/anchor/configuration"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(anchor["grant-uri"], fake.url("/v0/anchor/grant"));
+    let anonymous = http.get(target.clone()).send().await.unwrap();
+    assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
+    let challenge = anonymous.headers()[reqwest::header::WWW_AUTHENTICATE]
+        .to_str()
+        .unwrap();
+    assert!(challenge.contains("challenge-0001=") && challenge.contains("redeem-0002="));
+    assert!(anonymous.headers().get("mole-credential").is_none());
+
+    let client = MoleClient::new(
+        http,
+        Url::parse(&fake.base).unwrap(),
+        Some(configuration),
+        Store::new(state_dir.join("state.json")),
+        0,
+    )
+    .with_anchor_configuration(Some(
+        Url::parse(&fake.url("/v0/anchor/configuration")).unwrap(),
+    ));
+    assert_eq!(open(&sign_in_link(&client).await).await, CONNECTED);
+    for balance in [5, 0] {
+        let fetched = client.fetch(target.as_str()).await.unwrap();
+        assert_eq!(fetched.status, StatusCode::OK);
+        assert_eq!(fetched.content_type.as_deref(), Some("application/pdf"));
+        assert_eq!(fetched.pdf.as_deref(), Some(expected.as_slice()));
+        assert!(!fetched.truncated);
+        assert_eq!(
+            fetched.mole,
+            Some(Settled::Replaced {
+                balance,
+                recovered: false,
+            })
+        );
+    }
+    assert_eq!(fake.world().grants, 1);
+    assert_eq!(fake.world().issuances, 0);
+}

@@ -1,8 +1,30 @@
+diff --git a/tests/e2e/fake.rs b/tests/e2e/fake.rs
+index 3eb371a..353dc29 100644
+--- a/tests/e2e/fake.rs
++++ b/tests/e2e/fake.rs
+@@ -44,6 +44,8 @@ pub struct Fake {
+ #[derive(Default)]
+ pub struct World {
+     pub grants: usize,
++    pub completed_grants: usize,
++    pub endorsements_issued: usize,
+     pub issuances: usize,
+     pub refreshes: usize,
+     pub token_lifetime: u64,
+@@ -344,6 +346,8 @@ async fn grant(State(fake): State<Arc<Fake>>, headers: HeaderMap, body: Bytes) -
+                 .to_vec()
+         })
+         .collect();
++    world.completed_grants += 1;
++    world.endorsements_issued += responses.len();
+     (StatusCode::OK, content_type, vector(&responses.concat())).into_response()
+ }
+
 diff --git a/tests/e2e/main.rs b/tests/e2e/main.rs
-index 6502e65..19ee2fa 100644
+index 6502e65..d335468 100644
 --- a/tests/e2e/main.rs
 +++ b/tests/e2e/main.rs
-@@ -72,3 +72,46 @@ async fn open(link: &Link) -> String {
+@@ -72,3 +72,131 @@ async fn open(link: &Link) -> String {
          .unwrap();
      callback.text().await.unwrap()
  }
@@ -18,12 +40,30 @@ index 6502e65..19ee2fa 100644
 +    let _ = std::fs::remove_dir_all(&directory);
 +    let transport = no_redirects();
 +    let target = format!("{worker_origin}/protected");
++    let activity_uri = format!("{worker_origin}/mole/activity");
++    let read_activity = || async {
++        transport
++            .get(&activity_uri)
++            .send()
++            .await
++            .unwrap()
++            .error_for_status()
++            .unwrap()
++            .json::<serde_json::Value>()
++            .await
++            .unwrap()
++    };
++    let before = read_activity().await;
 +    let anonymous = transport.get(&target).send().await.unwrap();
 +    assert_eq!(anonymous.status(), reqwest::StatusCode::UNAUTHORIZED);
-+    let challenges = anonymous.headers()[reqwest::header::WWW_AUTHENTICATE].to_str().unwrap();
-+    assert!(challenges.contains("Mole challenge-0001=") && challenges.contains("Mole redeem-0002="));
++    let challenges = anonymous.headers()[reqwest::header::WWW_AUTHENTICATE]
++        .to_str()
++        .unwrap();
++    assert!(
++        challenges.contains("Mole challenge-0001=") && challenges.contains("Mole redeem-0002=")
++    );
 +    let client = MoleClient::new(
-+        transport,
++        transport.clone(),
 +        Url::parse(&fake.base).unwrap(),
 +        Some(Url::parse(&format!("{worker_origin}/.well-known/mole-moderator")).unwrap()),
 +        Store::new(directory.join("state.json")),
@@ -34,10 +74,73 @@ index 6502e65..19ee2fa 100644
 +        let response = client.fetch(&target).await.unwrap();
 +        assert_eq!(response.status, reqwest::StatusCode::OK);
 +        assert_eq!(response.body, "MoLE protected sandbox fixture.");
-+        assert_eq!(response.mole, Some(Settled::Replaced { balance, recovered: false }));
++        assert_eq!(
++            response.mole,
++            Some(Settled::Replaced {
++                balance,
++                recovered: false
++            })
++        );
++    }
++    let issue = format!("{worker_origin}/mole/issue");
++    let malformed = transport.post(&issue).send().await.unwrap();
++    assert_eq!(malformed.status(), reqwest::StatusCode::BAD_REQUEST);
++    let rejected = transport
++        .post(&issue)
++        .header(
++            reqwest::header::AUTHORIZATION,
++            r#"Mole redeem-0002="", credential-request-0001="""#,
++        )
++        .send()
++        .await
++        .unwrap();
++    assert_eq!(rejected.status(), reqwest::StatusCode::BAD_REQUEST);
++    let missing = transport
++        .post(&issue)
++        .header(
++            reqwest::header::AUTHORIZATION,
++            format!(r#"Mole recovery-0001="{}""#, "A".repeat(128)),
++        )
++        .send()
++        .await
++        .unwrap();
++    assert_eq!(missing.status(), reqwest::StatusCode::NOT_FOUND);
++
++    let after = read_activity().await;
++    let counts = after.as_object().unwrap();
++    let expected = [
++        ("redemptions", 1),
++        ("spends", 2),
++        ("challenges", 3),
++        ("issue_rejections", 1),
++        ("invalid_issue_envelopes", 1),
++        ("repeated_presentations", 0),
++        ("recovered_updates", 0),
++        ("unavailable_updates", 1),
++    ];
++    assert_eq!(counts.len(), expected.len());
++    for (field, delta) in expected {
++        assert_eq!(
++            after[field].as_u64().unwrap(),
++            before[field].as_u64().unwrap() + delta,
++            "{field}"
++        );
 +    }
 +    assert_eq!(fake.world().grants, 1);
-+    assert_eq!(fake.world().issuances, 0, "fixture must not act as the Moderator");
++    let (completed_grants, endorsements_issued) = {
++        let world = fake.world();
++        (world.completed_grants, world.endorsements_issued)
++    };
++    println!(
++        "MOLE_FIXTURE_ACTIVITY completed_grants={completed_grants} endorsements_issued={endorsements_issued}"
++    );
++    assert_eq!(completed_grants, 1);
++    assert_eq!(endorsements_issued, 1);
++    assert_eq!(
++        fake.world().issuances,
++        0,
++        "fixture must not act as the Moderator"
++    );
 +    println!("Draft-01: 401 challenge, EC-IHAT redemption, EC-ACT issue, two protected requests and replacement credentials.");
 +}
 +
@@ -46,6 +149,10 @@ index 6502e65..19ee2fa 100644
 +#[ignore = "prints the public key for the local fixture"]
 +fn cloudflare_print_fixture_anchor() {
 +    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
-+    let key: ec_ihat::SecretKey = ec_ihat::SecretKey::from_seed(&[7; ec_ihat::SEED_LENGTH]).unwrap();
-+    println!("MOLE_FIXTURE_PUBLIC_KEY={}",URL_SAFE_NO_PAD.encode(key.public_key().to_bytes()));
++    let key: ec_ihat::SecretKey =
++        ec_ihat::SecretKey::from_seed(&[7; ec_ihat::SEED_LENGTH]).unwrap();
++    println!(
++        "MOLE_FIXTURE_PUBLIC_KEY={}",
++        URL_SAFE_NO_PAD.encode(key.public_key().to_bytes())
++    );
 +}

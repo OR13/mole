@@ -71,15 +71,19 @@ struct AnchorConfiguration {
 }
 
 /// Fetches the configuration of the issuer's anchor.
-pub(crate) async fn fetch_anchor(http: &reqwest::Client, issuer: &Url) -> Result<Anchor, Error> {
-    let response = http
-        .get(
-            issuer
-                .join("/api/v1/mole/anchor-configuration")
-                .map_err(|_| Error::Malformed("issuer"))?,
-        )
-        .send()
-        .await?;
+pub(crate) async fn fetch_anchor(
+    http: &reqwest::Client,
+    issuer: &Url,
+    configuration: Option<&Url>,
+) -> Result<Anchor, Error> {
+    let url = match configuration {
+        Some(url) if url.origin() == issuer.origin() => url.clone(),
+        Some(_) => return Err(Error::Malformed("anchor configuration origin")),
+        None => issuer
+            .join("/api/v1/mole/anchor-configuration")
+            .map_err(|_| Error::Malformed("issuer"))?,
+    };
+    let response = http.get(url).send().await?;
     let config: AnchorConfiguration = response.error_for_status()?.json().await?;
     if config.endorsement_type != ENDORSEMENT_TYPE || config.ciphersuite != CIPHERSUITE {
         return Err(Error::Malformed(

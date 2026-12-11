@@ -26,7 +26,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         setting("MOLE_MODERATOR_CONFIGURATION_URL")?,
         store,
         setting("MOLE_OAUTH_CALLBACK_PORT")?.unwrap_or(0),
-    );
+    )
+    .with_anchor_configuration(setting("MOLE_ANCHOR_CONFIGURATION_URL")?);
     MoleServer::new(client)
         .serve(stdio())
         .await?

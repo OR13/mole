@@ -20,10 +20,12 @@ use crate::{CREDENTIAL_TYPE, ENDORSEMENT_TYPE, report, unix_now};
 
 /// The most of a response body that [`MoleClient::fetch`] reads.
 pub const BODY_LIMIT: usize = 100_000;
+pub const PDF_LIMIT: usize = 1_000_000;
 
 pub struct MoleClient {
     http: reqwest::Client,
     issuer: Url,
+    anchor_configuration: Option<Url>,
     moderator_configuration: Option<Url>,
     store: Store,
     sign_in: SignIn,
@@ -37,6 +39,7 @@ pub struct Fetched {
     /// What became of the credential, when one was presented.
     pub mole: Option<Settled>,
     pub body: String,
+    pub pdf: Option<Vec<u8>>,
     pub truncated: bool,
 }
 
@@ -136,16 +139,25 @@ impl MoleClient {
             sign_in: SignIn::new(http.clone(), store.clone(), callback_port),
             http,
             issuer,
+            anchor_configuration: None,
             moderator_configuration,
             store,
         }
+    }
+
+    /// Select a same-origin Anchor discovery URL. World ID discovery is the default.
+    pub fn with_anchor_configuration(mut self, url: Option<Url>) -> Self {
+        self.anchor_configuration = url;
+        self
     }
 
     /// Gets up to `count` endorsements from the anchor and keeps them in the state file.
     /// The anchor may grant fewer (Protocols §4.4.2).
     pub async fn get_endorsements(&self, count: NonZeroU16) -> Result<Endorsements, Error> {
         let mut guard = self.store.lock().await?;
-        let anchor = anchor::fetch_anchor(&self.http, &self.issuer).await?;
+        let anchor =
+            anchor::fetch_anchor(&self.http, &self.issuer, self.anchor_configuration.as_ref())
+                .await?;
         let granted = self.grant(&mut guard, &anchor, count).await?;
         let issuer = self.issuer_origin();
         let anchor_key = anchor.public_key.to_bytes();
@@ -301,7 +313,12 @@ impl MoleClient {
         let index = match held {
             Some(index) => index,
             None => {
-                let anchor = anchor::fetch_anchor(&self.http, &self.issuer).await?;
+                let anchor = anchor::fetch_anchor(
+                    &self.http,
+                    &self.issuer,
+                    self.anchor_configuration.as_ref(),
+                )
+                .await?;
                 // Don't spend budget on an endorsement the Moderator would reject.
                 if config
                     .anchor_set(&anchor.ctx_iss, &anchor.public_key.to_bytes())
@@ -531,10 +548,17 @@ async fn read(mut response: reqwest::Response) -> reqwest::Result<Fetched> {
     };
     let (status, content_type, location) =
         (response.status(), header(CONTENT_TYPE), header(LOCATION));
+    let is_pdf = content_type.as_deref().is_some_and(|content_type| {
+        content_type
+            .split(';')
+            .next()
+            .is_some_and(|value| value.trim().eq_ignore_ascii_case("application/pdf"))
+    });
+    let body_limit = if is_pdf { PDF_LIMIT } else { BODY_LIMIT };
     let mut body = Vec::new();
     let mut truncated = false;
     while let Some(chunk) = response.chunk().await? {
-        let room = BODY_LIMIT - body.len();
+        let room = body_limit - body.len();
         if chunk.len() > room {
             body.extend_from_slice(&chunk[..room]);
             truncated = true;
@@ -542,12 +566,18 @@ async fn read(mut response: reqwest::Response) -> reqwest::Result<Fetched> {
         }
         body.extend_from_slice(&chunk);
     }
+    let (body, pdf) = if is_pdf {
+        (String::new(), (!truncated).then_some(body))
+    } else {
+        (String::from_utf8_lossy(&body).into_owned(), None)
+    };
     Ok(Fetched {
         status,
         content_type,
         location,
         mole: None,
-        body: String::from_utf8_lossy(&body).into_owned(),
+        body,
+        pdf,
         truncated,
     })
 }

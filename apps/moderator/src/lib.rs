@@ -2,7 +2,7 @@
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD as B64};
 use mole::http_draft01::{Authorization, Challenge, CredentialField, TypeId, TypedPayload};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest as _, Sha256};
 use worker::*;
@@ -12,18 +12,69 @@ const CREDENTIAL_CONTEXT: &[u8] = b"mole-sandbox-v1";
 const SUITE: &str = "P256-SHA256";
 const WIDTH: u8 = 8;
 const INITIAL: u64 = 10;
-const COST: u64 = 1;
+const LEGACY_COST: u64 = 1;
+const KITTEN_COST: u64 = 5;
+const KITTEN_PDF: &[u8] = include_bytes!("../assets/kitten.pdf");
 const RETAIN: u64 = 300;
 const WINDOW: u64 = 300;
-const CFG: &str = "/.well-known/mole-moderator";
-const ISSUE: &str = "/mole/issue";
-const PROTECTED: &str = "/protected";
+const CFG: &str = "/v0/moderator/configuration";
+const ISSUE: &str = "/v0/moderator/issue";
+const ACTIVITY: &str = "/v0/moderator/activity";
+const KITTEN: &str = "/v0/protected/kitten.pdf";
+const LEGACY_CFG: &str = "/.well-known/mole-moderator";
+const LEGACY_ISSUE: &str = "/mole/issue";
+const LEGACY_PROTECTED: &str = "/protected";
+const LEGACY_ACTIVITY: &str = "/mole/activity";
+
+#[derive(Clone, Copy)]
+enum Resource {
+    Kitten,
+    LegacyFixture,
+}
+
+impl Resource {
+    fn cost(self) -> u64 {
+        match self {
+            Self::Kitten => KITTEN_COST,
+            Self::LegacyFixture => LEGACY_COST,
+        }
+    }
+
+    fn response(self) -> Result<Response> {
+        match self {
+            Self::Kitten => {
+                let mut response = Response::from_bytes(KITTEN_PDF.to_vec())?;
+                let headers = response.headers_mut();
+                headers.set("Content-Type", "application/pdf")?;
+                headers.set("Content-Disposition", "inline; filename=kitten.pdf")?;
+                headers.set("X-Content-Type-Options", "nosniff")?;
+                Ok(response)
+            }
+            Self::LegacyFixture => Response::ok("MoLE protected sandbox fixture."),
+        }
+    }
+}
 
 #[event(fetch)]
 pub async fn edge(req: Request, env: Env, _: Context) -> Result<Response> {
+    if req.method() == Method::Get {
+        match req.path().as_str() {
+            "/" | "/v0" | "/v0/" => return dashboard(),
+            "/v0/fonts/geist.woff2" | "/fonts/geist.woff2" => {
+                return dashboard_font(include_bytes!("dashboard/fonts/geist.woff2"));
+            }
+            "/v0/fonts/geist-mono.woff2" | "/fonts/geist-mono.woff2" => {
+                return dashboard_font(include_bytes!("dashboard/fonts/geist-mono.woff2"));
+            }
+            _ => {}
+        }
+    }
     if !matches!(
         (req.method(), req.path().as_str()),
-        (Method::Get, CFG) | (Method::Post, ISSUE) | (Method::Get, PROTECTED)
+        (
+            Method::Get,
+            CFG | LEGACY_CFG | KITTEN | LEGACY_PROTECTED | ACTIVITY | LEGACY_ACTIVITY
+        ) | (Method::Post, ISSUE | LEGACY_ISSUE)
     ) {
         return respond(404, "Not found", None);
     }
@@ -35,6 +86,27 @@ pub async fn edge(req: Request, env: Env, _: Context) -> Result<Response> {
         .get_stub()?
         .fetch_with_request(req)
         .await
+}
+
+fn dashboard() -> Result<Response> {
+    let mut response = Response::from_html(include_str!("dashboard/index.html"))?;
+    let headers = response.headers_mut();
+    headers.set("X-Content-Type-Options", "nosniff")?;
+    headers.set(
+        "Content-Security-Policy",
+        "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src 'self'; connect-src 'self'; \
+         base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+    )?;
+    Ok(response)
+}
+
+fn dashboard_font(font: &[u8]) -> Result<Response> {
+    let mut response = Response::from_bytes(font.to_vec())?;
+    let headers = response.headers_mut();
+    headers.set("Content-Type", "font/woff2")?;
+    headers.set("Cache-Control", "public, max-age=86400")?;
+    headers.set("X-Content-Type-Options", "nosniff")?;
+    Ok(response)
 }
 
 #[durable_object]
@@ -60,6 +132,10 @@ impl DurableObject for Moderator {
         self.sql.exec("CREATE TABLE IF NOT EXISTS redemptions (epoch TEXT, nf TEXT, PRIMARY KEY (epoch,nf));
                        CREATE TABLE IF NOT EXISTS spends (key_id TEXT, nf TEXT, digest TEXT NOT NULL, expires REAL NOT NULL, result TEXT, PRIMARY KEY (key_id,nf));
                        CREATE INDEX IF NOT EXISTS spend_expiry ON spends(expires) WHERE result IS NOT NULL;", None)?;
+        if req.method() == Method::Get && matches!(req.path().as_str(), ACTIVITY | LEGACY_ACTIVITY)
+        {
+            return self.activity_summary();
+        }
         let now = Date::now().as_millis() / 1000;
         self.sql.exec(
             "UPDATE spends SET result=NULL WHERE result IS NOT NULL AND expires<=?",
@@ -73,9 +149,10 @@ impl DurableObject for Moderator {
             }
         });
         match (req.method(), req.path().as_str()) {
-            (Method::Get, CFG) => {
+            (Method::Get, path @ (CFG | LEGACY_CFG)) => {
+                let issue_path = if path == CFG { ISSUE } else { LEGACY_ISSUE };
                 let body = json!({
-                    "issuance-uri": format!("{}{ISSUE}",profile.origin),
+                    "issuance-uri": format!("{}{issue_path}",profile.origin),
                     "endorsements":[{"endorsement-type":2,"ciphersuite":SUITE,
                         "issuance-epoch":B64.encode(&profile.epoch),
                         "anchor-set":[B64.encode(profile.anchor.to_bytes())]}],
@@ -88,21 +165,116 @@ impl DurableObject for Moderator {
                 response.headers_mut().set("Cache-Control", "no-store")?;
                 Ok(response)
             }
-            (Method::Get, PROTECTED) => self.present(&profile, auth, now),
-            (Method::Post, ISSUE) => match auth {
+            (Method::Get, path @ (KITTEN | LEGACY_PROTECTED)) => {
+                let resource = if path == KITTEN {
+                    Resource::Kitten
+                } else {
+                    Resource::LegacyFixture
+                };
+                let response = self.present(&profile, auth, now, resource)?;
+                Ok(self.observe(response, Exchange::Presentation))
+            }
+            (Method::Post, ISSUE | LEGACY_ISSUE) => match auth {
                 Some(Authorization::RedeemIssue {
                     redemption,
                     credential_request,
                 }) if redemption.type_id.get() == 2 && credential_request.type_id.get() == 1 => {
-                    self.issue(&profile, &redemption.bytes, &credential_request.bytes, now)
+                    let response =
+                        self.issue(&profile, &redemption.bytes, &credential_request.bytes, now)?;
+                    Ok(self.observe(response, Exchange::Issue))
                 }
                 Some(Authorization::Recovery(recovery)) if recovery.type_id.get() == 1 => {
-                    self.recover(&profile, &recovery.bytes, now)
+                    let response = self.recover(&profile, &recovery.bytes, now)?;
+                    Ok(self.observe(response, Exchange::Recovery))
                 }
-                _ => respond(400, "Expected a draft-01 MoLE request", None),
+                _ => Ok(self.observe(
+                    respond(400, "Expected a draft-01 MoLE request", None)?,
+                    Exchange::InvalidIssueEnvelope,
+                )),
             },
             _ => respond(404, "Not found", None),
         }
+    }
+}
+
+enum Exchange {
+    Presentation,
+    Issue,
+    Recovery,
+    InvalidIssueEnvelope,
+}
+
+#[derive(Deserialize, Serialize)]
+struct ActivitySummary {
+    redemptions: u64,
+    spends: u64,
+    challenges: u64,
+    issue_rejections: u64,
+    invalid_issue_envelopes: u64,
+    repeated_presentations: u64,
+    recovered_updates: u64,
+    unavailable_updates: u64,
+}
+
+impl Moderator {
+    fn create_activity_table(&self) -> Result<()> {
+        self.sql.exec(
+            "CREATE TABLE IF NOT EXISTS activity_counts (
+                outcome TEXT PRIMARY KEY,
+                count INTEGER NOT NULL
+            )",
+            None,
+        )?;
+        Ok(())
+    }
+
+    fn observe(&self, response: Response, exchange: Exchange) -> Response {
+        let outcome = match (exchange, response.status_code()) {
+            (Exchange::Presentation, 401) => "challenge",
+            (Exchange::Presentation, 409) => "repeat",
+            (Exchange::Issue, 400 | 401) => "issue_rejection",
+            (Exchange::InvalidIssueEnvelope, 400) => "invalid_issue_envelope",
+            (Exchange::Recovery, 200) => "recovered_update",
+            (Exchange::Recovery, 404) => "unavailable_update",
+            _ => return response,
+        };
+        let counted = self.create_activity_table().and_then(|()| {
+            self.sql.exec(
+                "INSERT INTO activity_counts(outcome, count) VALUES (?, 1)
+                 ON CONFLICT(outcome) DO UPDATE SET count = count + 1",
+                vec![outcome.into()],
+            )
+        });
+        if counted.is_err() {
+            console_error!("Could not record aggregate MoLE activity");
+        }
+        response
+    }
+
+    fn activity_summary(&self) -> Result<Response> {
+        self.create_activity_table()?;
+        let summary: ActivitySummary = self
+            .sql
+            .exec(
+                "SELECT
+                    (SELECT COUNT(*) FROM redemptions) AS redemptions,
+                    (SELECT COUNT(*) FROM spends) AS spends,
+                    COALESCE(MAX(CASE WHEN outcome = 'challenge' THEN count END), 0) AS challenges,
+                    COALESCE(MAX(CASE WHEN outcome = 'issue_rejection' THEN count END), 0) AS issue_rejections,
+                    COALESCE(MAX(CASE WHEN outcome = 'invalid_issue_envelope' THEN count END), 0) AS invalid_issue_envelopes,
+                    COALESCE(MAX(CASE WHEN outcome = 'repeat' THEN count END), 0) AS repeated_presentations,
+                    COALESCE(MAX(CASE WHEN outcome = 'recovered_update' THEN count END), 0) AS recovered_updates,
+                    COALESCE(MAX(CASE WHEN outcome = 'unavailable_update' THEN count END), 0) AS unavailable_updates
+                FROM activity_counts",
+                None,
+            )?
+            .one()?;
+        let mut response = Response::from_json(&summary)?;
+        response.headers_mut().set("Cache-Control", "no-store")?;
+        response
+            .headers_mut()
+            .set("X-Content-Type-Options", "nosniff")?;
+        Ok(response)
     }
 }
 
@@ -167,9 +339,9 @@ impl Profile {
     }
 }
 
-fn challenge_bytes() -> Vec<u8> {
-    // Draft-01 §5.2.3 policy scope for the one fixed GET route.
-    let mut bytes = COST.to_be_bytes().to_vec();
+fn challenge_bytes(cost: u64) -> Vec<u8> {
+    // Protocols draft-01 §5.2.3 policy scope includes the public spend amount.
+    let mut bytes = cost.to_be_bytes().to_vec();
     bytes.extend_from_slice(&0u64.to_be_bytes());
     bytes.push(CREDENTIAL_CONTEXT.len() as u8);
     bytes.extend_from_slice(CREDENTIAL_CONTEXT);
@@ -193,10 +365,10 @@ fn respond(status: u16, body: &str, field: Option<(&str, String)>) -> Result<Res
     Ok(response)
 }
 
-fn challenge(p: &Profile, now: u64) -> Result<Response> {
+fn challenge(p: &Profile, now: u64, cost: u64) -> Result<Response> {
     let c = Challenge::Credential(TypedPayload {
         type_id: typ(1),
-        bytes: challenge_bytes(),
+        bytes: challenge_bytes(cost),
     });
     let r = Challenge::Redeem(TypedPayload {
         type_id: typ(2),
@@ -219,11 +391,18 @@ fn serde_header(field: CredentialField) -> Result<String> {
 }
 
 fn update(status: u16, body: &str, refund: Vec<u8>) -> Result<Response> {
+    with_credential_update(Response::ok(body)?.with_status(status), refund)
+}
+
+fn with_credential_update(mut response: Response, refund: Vec<u8>) -> Result<Response> {
     let v = serde_header(CredentialField::Update {
         type_id: typ(1),
         replacement: Some(refund),
     })?;
-    respond(status, body, Some(("Mole-Credential", v)))
+    let headers = response.headers_mut();
+    headers.set("Cache-Control", "no-store")?;
+    headers.set("Mole-Credential", &v)?;
+    Ok(response)
 }
 
 #[derive(Deserialize)]
@@ -313,16 +492,23 @@ impl Moderator {
         }
     }
 
-    fn present(&self, p: &Profile, auth: Option<Authorization>, now: u64) -> Result<Response> {
+    fn present(
+        &self,
+        p: &Profile,
+        auth: Option<Authorization>,
+        now: u64,
+        resource: Resource,
+    ) -> Result<Response> {
+        let cost = resource.cost();
         let Some(Authorization::Presentation(payload)) = auth else {
-            return challenge(p, now);
+            return challenge(p, now, cost);
         };
         if payload.type_id.get() != 1 || payload.bytes.len() < 32 || payload.bytes[..32] != p.key_id
         {
-            return challenge(p, now);
+            return challenge(p, now, cost);
         }
         let Ok(spend) = ec_act::SpendMessage::from_bytes(&p.params, &payload.bytes[32..]) else {
-            return challenge(p, now);
+            return challenge(p, now, cost);
         };
         let nf = B64.encode(spend.nullifier());
         let kid = B64.encode(p.key_id);
@@ -334,20 +520,20 @@ impl Moderator {
                 .and_then(|r| B64.decode(r).ok())
             {
                 Some(r) => update(409, "Presentation already accepted", r),
-                None => challenge(p, now),
+                None => challenge(p, now, cost),
             };
         }
-        if spend.amount() != COST || spend.allowance() != 0 {
-            return challenge(p, now);
+        if spend.amount() != cost || spend.allowance() != 0 {
+            return challenge(p, now, cost);
         }
         let Ok(verified) = ec_act::verify_spend(
             &p.params,
             &p.key,
             &ctx(),
-            &Sha256::digest(challenge_bytes()),
+            &Sha256::digest(challenge_bytes(cost)),
             &spend,
         ) else {
-            return challenge(p, now);
+            return challenge(p, now, cost);
         };
         let Ok(refund) = ec_act::issue_refund(verified, 0) else {
             return respond(500, "Update could not be issued", None);
@@ -357,8 +543,8 @@ impl Moderator {
             "INSERT INTO spends(key_id,nf,digest,expires,result) VALUES (?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING nf",
             vec![kid.into(),nf.into(),digest.into(),((now+RETAIN) as f64).into(),B64.encode(&bytes).into()])?.to_array()?;
         if rows.first().is_none_or(|r| r.nf.is_empty()) {
-            return challenge(p, now);
+            return challenge(p, now, cost);
         }
-        update(200, "MoLE protected sandbox fixture.", bytes)
+        with_credential_update(resource.response()?, bytes)
     }
 }
